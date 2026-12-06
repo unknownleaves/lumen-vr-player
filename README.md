@@ -152,6 +152,8 @@ In a headset: **trigger** plays/pauses and **grip** recenters.
 
 **GPU (default).** Each frame is upscaled with an edge-direction-aware Lanczos filter, then sharpened with RCAS. Both follow AMD's open FidelityFX Super Resolution 1.0 algorithm. *Auto* scale matches your screen resolution, or the headset's pixel density in VR. The cost is a few milliseconds per frame, so it works on 8K 360° video.
 
+**Quality boost (new in 1.6).** Before upscaling, a clean-up pass removes compression blocking and gradient banding and restores fine texture (halo-limited, so edges don't glow). With boost on, flat video below 1440p is always rebuilt at 1440p, even on a 1080p screen, so a 1080p video gets 1440p-class edges. Choose **Light** for good sources, **Balanced** for most videos and **Strong** for low-bitrate streams (Upscaling menu or Settings → Quality boost). Output scale can also be fixed at **1440p** or **2160p (4K)**. This makes video cleaner and crisper, but real-time filtering can't invent detail that was never recorded; AI super-resolution can, at a much higher cost.
+
 **AI super-resolution.** This mode runs a neural network on the frame using ONNX Runtime Web (WebGPU on Windows/macOS/Linux with Vulkan, with a CPU fallback). Neural upscalers are far heavier than shaders, so there are two ways to apply it:
 
 * **When paused (default):** the frame is upscaled at full quality in tiles, and you see the result appear tile by tile. Use it to inspect or screenshot a scene.

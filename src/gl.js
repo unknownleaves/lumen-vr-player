@@ -111,6 +111,87 @@ void main() {
 }`;
 
 // ---------------------------------------------------------------------------------------------
+// BOOST: quality restoration at the source resolution, before upscaling. Three steps per pixel:
+//   1. clean   – edge-preserving (bilateral) smoothing that removes compression blocking and mosquito noise
+//                but stops at real edges;
+//   2. deband  – finds smooth gradients that were crushed into visible steps and blends them back,
+//                with a tiny dither so the 8-bit output doesn't re-band;
+//   3. detail  – restores fine texture with a halo-limited, noise-cored luma boost (so it lifts
+//                real detail without re-amplifying the noise step 1 removed).
+// 13 taps for 1–3 plus 4 deband taps: cheap enough for 1080p60 on integrated graphics.
+const BOOST_FS = `#version 300 es
+precision highp float;
+uniform sampler2D uSrc;
+uniform vec2 uSize;
+uniform float uClean;    // 0..1
+uniform float uDeband;   // 0..1
+uniform float uDetail;   // 0..1.5
+uniform float uFrame;
+out vec4 outColor;
+vec3 at(ivec2 p) { return texelFetch(uSrc, clamp(p, ivec2(0), ivec2(uSize) - 1), 0).rgb; }
+float Y(vec3 c) { return dot(c, vec3(0.2126, 0.7152, 0.0722)); }
+float hash(vec2 p) { p = fract(p * vec2(443.897, 441.423)); p += dot(p, p.yx + 19.19); return fract((p.x + p.y) * p.x); }
+
+void main() {
+  ivec2 p = ivec2(gl_FragCoord.xy);
+  vec3 c = at(p);
+  float cY = Y(c);
+  // 13-tap diamond: centre, ring of 8 (3x3), plus 4 at distance 2.
+  const ivec2 O[12] = ivec2[12](ivec2(-1,-1), ivec2(0,-1), ivec2(1,-1), ivec2(-1,0), ivec2(1,0), ivec2(-1,1), ivec2(0,1), ivec2(1,1),
+                                ivec2(0,-2), ivec2(-2,0), ivec2(2,0), ivec2(0,2));
+  const float SW[12] = float[12](0.37, 0.61, 0.37, 0.61, 0.61, 0.37, 0.61, 0.37, 0.14, 0.14, 0.14, 0.14); // gaussian, sigma ~1.0
+  float sR = 0.018 + 0.07 * uClean;                 // range sigma: how different a neighbour may be and still count
+  float inv2R = 1.0 / (2.0 * sR * sR);
+  vec3 den = c; float dw = 1.0;
+  vec3 blur = c; float bw = 1.0;
+  float mnY = cY, mxY = cY;
+  for (int i = 0; i < 12; i++) {
+    vec3 s = at(p + O[i]);
+    float sY = Y(s);
+    float d = sY - cY;
+    float w = SW[i] * exp(-d * d * inv2R);
+    den += s * w; dw += w;
+    blur += s * SW[i]; bw += SW[i];
+    if (i < 8) { mnY = min(mnY, sY); mxY = max(mxY, sY); }
+  }
+  den /= dw; blur /= bw;
+  vec3 base = mix(c, den, clamp(uClean * 1.2, 0.0, 1.0));
+
+  // Deband: four samples on a random cross 4..14 px away. If they all match the centre closely, this is a
+  // smooth gradient that 8-bit/compression turned into steps — replace with their average.
+  vec2 fc = gl_FragCoord.xy;
+  float rnd = hash(fc + uFrame * 0.37);
+  if (uDeband > 0.0) {
+    float ang = 6.2831853 * hash(fc.yx * 1.7 + 3.1);
+    float r = 4.0 + 10.0 * rnd;
+    ivec2 a = ivec2(round(vec2(cos(ang), sin(ang)) * r));
+    ivec2 b = ivec2(-a.y, a.x);
+    vec3 s1 = at(p + a), s2 = at(p - a), s3 = at(p + b), s4 = at(p - b);
+    vec3 avg = 0.25 * (s1 + s2 + s3 + s4);
+    vec3 dif = max(max(abs(s1 - base), abs(s2 - base)), max(abs(s3 - base), abs(s4 - base)));
+    float thr = 0.010 + 0.010 * uDeband;
+    float m = max(dif.r, max(dif.g, dif.b));
+    float k = (1.0 - smoothstep(thr * 0.5, thr, m)) * uDeband;
+    base = mix(base, avg, k);
+  }
+
+  // Detail: luma difference from the gaussian blur, with "coring" (ignore wiggles below the noise floor)
+  // and clamped to the local min/max so edges get crisper without bright or dark halos.
+  float dY = Y(base) - Y(blur);
+  float floorN = 0.004 + 0.012 * uClean;
+  dY = sign(dY) * max(abs(dY) - floorN, 0.0);
+  float outY = Y(base) + dY * uDetail * 1.6;
+  float pad = 0.015;
+  outY = clamp(outY, mnY - pad, mxY + pad);
+  vec3 col = base + (outY - Y(base));
+
+  // Triangular dither (±1 LSB) keeps the restored gradients from re-banding in the 8-bit target.
+  float tri = (rnd + hash(fc * 1.31 + 7.7 + uFrame) - 1.0) / 255.0;
+  col += tri * uDeband;
+  outColor = vec4(clamp(col, 0.0, 1.0), 1.0);
+}`;
+
+// ---------------------------------------------------------------------------------------------
 // RCAS: robust contrast-adaptive sharpening (+ optional light noise suppression).
 const RCAS_FS = `#version 300 es
 precision highp float;
@@ -307,12 +388,15 @@ export class Renderer {
     this.vao = gl.createVertexArray();
     this.easu = program(gl, EASU_FS);
     this.rcas = program(gl, RCAS_FS);
+    this.boost = program(gl, BOOST_FS);
     this.present = program(gl, PRESENT_FS);
     this.videoTex = makeTex(gl, 0, 0);
     this.videoW = 0; this.videoH = 0;
     this.aiTex = null; this.aiW = 0; this.aiH = 0;
     this.tA = new Target(gl);
     this.tB = new Target(gl);
+    this.tC = new Target(gl);
+    this.frameNo = 0;
     this.maxTex = Math.min(gl.getParameter(gl.MAX_TEXTURE_SIZE), 8192);
     this.output = null;        // {tex, w, h} result of the last process() call
     gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
@@ -362,7 +446,8 @@ export class Renderer {
 
   /**
    * Run the enhancement chain.
-   * opts: { useAI, enhance, scale (target/source ratio), sharpness 0..1 }
+   * opts: { useAI, enhance, scale (target/source ratio), sharpness 0..1,
+   *         boost: null | { clean 0..1, deband 0..1, detail 0..1.5 } }
    */
   process(opts) {
     const gl = this.gl;
@@ -371,6 +456,24 @@ export class Renderer {
       : { tex: this.videoTex, w: this.videoW, h: this.videoH };
     if (!src.w) { this.output = null; return null; }
     const baseW = this.videoW, baseH = this.videoH;
+
+    // Quality boost runs on the decoded video at its own size (AI output is already clean, so it is skipped there).
+    if (opts.enhance && opts.boost && src.tex === this.videoTex) {
+      const b = opts.boost;
+      this.tC.ensure(src.w, src.h);
+      this.frameNo = (this.frameNo + 1) % 1024;
+      this._pass(this.boost, this.tC, (u) => {
+        gl.activeTexture(gl.TEXTURE0);
+        gl.bindTexture(gl.TEXTURE_2D, src.tex);
+        gl.uniform1i(u.uSrc, 0);
+        gl.uniform2f(u.uSize, src.w, src.h);
+        gl.uniform1f(u.uClean, b.clean);
+        gl.uniform1f(u.uDeband, b.deband);
+        gl.uniform1f(u.uDetail, b.detail);
+        gl.uniform1f(u.uFrame, this.frameNo);
+      });
+      src = { tex: this.tC.tex, w: src.w, h: src.h };
+    }
 
     if (opts.enhance) {
       // Target size is relative to the *original* video so AI output and GPU upscale compose sensibly.

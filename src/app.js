@@ -27,7 +27,7 @@ const canvas = $('stage');
 // ------------------------------------------------------------------------------------------------
 // State
 const DEFAULTS = {
-  upscale: 'gpu', scale: 'auto', sharpness: 0.5, desktopStereo: 'left',
+  upscale: 'gpu', scale: 'auto', sharpness: 0.5, boost: 'balanced', desktopStereo: 'left',
   aiApply: 'paused', tile: 256, backend: 'auto', fov: 90, volume: 1, muted: false, lastModel: '', gyro: true, speed: 1, slowSound: 'pitch', slowTipShown: false,
 };
 const S = Object.assign({}, DEFAULTS, load('lumen.settings', {}));
@@ -430,6 +430,29 @@ for (const ev of ['play', 'seeking']) video.addEventListener(ev, () => { if (S.a
 const MODE = { flat: 0, equi360: 1, equi180: 2, fisheye180: 3 };
 const STEREO = { mono: 0, sbs: 1, tb: 2 };
 
+// Quality boost presets: clean = compression clean-up, deband = smooth gradients, detail = texture recovery.
+const BOOSTS = {
+  off: null,
+  // Tuned against real photos: downscaled by 1440→1080, compressed, rebuilt, scored against the original.
+  light: { clean: 0.2, deband: 0.5, detail: 0.3 },
+  balanced: { clean: 0.3, deband: 1, detail: 0.4 },
+  strong: { clean: 0.55, deband: 1, detail: 0.6 },
+};
+const BOOST_UI = [
+  { v: 'off', label: 'Off' },
+  { v: 'light', label: 'Light', sub: 'good sources' },
+  { v: 'balanced', label: 'Balanced', sub: 'most videos' },
+  { v: 'strong', label: 'Strong', sub: 'low-quality / streams' },
+];
+
+/** Output scale for an explicit resolution target such as 'h1440' (relative to one eye's picture height). */
+function targetScale(t) {
+  const vw = video.videoWidth, vh = video.videoHeight;
+  if (!vw) return 1;
+  const eyeH = F.stereo === 'tb' ? vh / 2 : vh;
+  return Math.min(4, Math.max(1, +t.slice(1) / eyeH));
+}
+
 function autoScale(inXR) {
   const vw = video.videoWidth, vh = video.videoHeight;
   if (!vw) return 1;
@@ -439,7 +462,12 @@ function autoScale(inXR) {
   if (inXR) r = 2;
   else if (F.projection === 'flat') r = flatRect()[2] / eyeW;
   else r = (canvas.height / (S.fov * Math.PI / 180)) / (eyeH / Math.PI);  // screen px per radian ÷ source px per radian
-  return Math.min(F.projection === 'flat' ? 4 : 3, Math.max(1, Math.round(r * 4) / 4));
+  r = Math.max(1, Math.round(r * 4) / 4);
+  // With quality boost on, sub-1440p flat video is always rebuilt at 1440p, even on a smaller screen:
+  // edges are reconstructed at the higher resolution and then filtered down, which is cleaner than
+  // sharpening at the source size (supersampling).
+  if (S.boost !== 'off' && F.projection === 'flat' && !inXR && eyeH < 1440) r = Math.max(r, Math.min(2, 1440 / eyeH));
+  return Math.min(F.projection === 'flat' ? 4 : 3, r);
 }
 
 function processFrame(inXR) {
@@ -447,15 +475,20 @@ function processFrame(inXR) {
     if (renderer.uploadVideo(video)) { dirty = true; stats.frames++; }
     newFrame = false;
   }
-  const scale = S.upscale === 'off' ? 1 : (S.scale === 'auto' ? autoScale(inXR) : +S.scale);
-  if (scale !== lastScale) { lastScale = scale; dirty = true; }
+  const scale = S.upscale === 'off' ? 1
+    : S.scale === 'auto' ? autoScale(inXR)
+    : String(S.scale)[0] === 'h' ? targetScale(String(S.scale))
+    : +S.scale;
+  if (scale !== lastScale) { lastScale = scale; dirty = true; updateUpBadge(); }
   if (!dirty) return;
   dirty = false;
   renderer.process({
     useAI: S.upscale === 'ai' && aiValid,
     enhance: S.upscale !== 'off',
     scale,
-    sharpness: S.sharpness,
+    // The boost already restores detail, so the final sharpen is halved to avoid over-sharpening.
+    sharpness: BOOSTS[S.boost] ? S.sharpness * 0.5 : S.sharpness,
+    boost: BOOSTS[S.boost] || null,
   });
 }
 
@@ -824,6 +857,16 @@ function buildPops() {
     up.append(b);
   }
   up.append(document.createElement('hr'));
+  const bh = document.createElement('div'); bh.className = 'head'; bh.textContent = 'Quality boost';
+  up.append(bh);
+  for (const q of BOOST_UI) {
+    const b = document.createElement('button');
+    b.innerHTML = `<span>${q.label}</span>${q.sub ? `<small>${q.sub}</small>` : ''}`;
+    b.classList.toggle('sel', S.boost === q.v);
+    b.onclick = () => { setBoost(q.v); closePops(); };
+    up.append(b);
+  }
+  up.append(document.createElement('hr'));
   const more = document.createElement('button');
   more.innerHTML = '<span>More settings…</span>';
   more.onclick = () => { closePops(); $('panel').hidden = false; };
@@ -845,6 +888,13 @@ function setFormat(f, remember = $('rememberChk').checked) {
   toast(fmtLabel());
 }
 
+function setBoost(v) {
+  S.boost = BOOSTS.hasOwnProperty(v) ? v : 'balanced';
+  persist(); dirty = true; syncUI();
+  if (S.boost !== 'off' && S.upscale === 'off') setUpscale('gpu');
+  else toast('Quality boost: ' + BOOST_UI.find((q) => q.v === S.boost).label);
+}
+
 async function setUpscale(v) {
   S.upscale = v; persist(); dirty = true;
   syncUI();
@@ -862,6 +912,7 @@ function syncUI() {
   $('deskStereoSel').value = S.desktopStereo;
   $('upSel').value = S.upscale;
   $('scaleSel').value = String(S.scale);
+  $('boostSel').value = S.boost;
   $('sharpRange').value = S.sharpness;
   $('sharpOut').textContent = Math.round(S.sharpness * 100) + '%';
   $('aiApplySel').value = S.aiApply;
@@ -886,7 +937,14 @@ function updateUpBadge() {
   const s = lastScale || 1;
   $('upBadge').textContent = S.upscale === 'off' ? '' : S.upscale === 'ai'
     ? (aiValid ? `AI ${ai.scale}×` : (ai.ready ? 'AI · GPU preview' : 'AI (no model)'))
-    : `GPU ${s}×`;
+    : `GPU ${gpuBadge(s)}${S.boost !== 'off' ? ' · boost' : ''}`;
+}
+function gpuBadge(s) {
+  const vh = video.videoHeight;
+  if (!vh) return `${+s.toFixed(2)}×`;
+  const eyeH = F.stereo === 'tb' ? vh / 2 : vh;
+  const out = Math.round(eyeH * s);
+  return s > 1.01 ? `${eyeH}p→${out}p` : `${eyeH}p`;
 }
 
 $('projSel').onchange = (e) => setFormat({ projection: e.target.value, stereo: F.stereo });
@@ -894,7 +952,8 @@ $('stereoSel').onchange = (e) => setFormat({ projection: F.projection, stereo: e
 $('swapChk').onchange = (e) => setFormat({ projection: F.projection, stereo: F.stereo, swap: e.target.checked });
 $('deskStereoSel').onchange = (e) => { S.desktopStereo = e.target.value; persist(); };
 $('upSel').onchange = (e) => setUpscale(e.target.value);
-$('scaleSel').onchange = (e) => { S.scale = e.target.value === 'auto' ? 'auto' : +e.target.value; persist(); dirty = true; };
+$('scaleSel').onchange = (e) => { const v = e.target.value; S.scale = v === 'auto' || v[0] === 'h' ? v : +v; persist(); dirty = true; };
+$('boostSel').onchange = (e) => setBoost(e.target.value);
 $('sharpRange').oninput = (e) => { S.sharpness = +e.target.value; $('sharpOut').textContent = Math.round(S.sharpness * 100) + '%'; persist(); dirty = true; };
 $('aiApplySel').onchange = (e) => { S.aiApply = e.target.value; persist(); aiInvalidate(); };
 $('tileSel').onchange = (e) => { S.tile = +e.target.value; persist(); aiInvalidate(); };
@@ -1051,7 +1110,7 @@ function renderStats() {
   const o = renderer.output;
   const lines = [
     `source   ${video.videoWidth}×${video.videoHeight}  ${fmtLabel()}`,
-    `output   ${o ? o.w + '×' + o.h : '-'}  (${S.upscale}${S.upscale !== 'off' ? ' ' + lastScale + '×' : ''})`,
+    `output   ${o ? o.w + '×' + o.h : '-'}  (${S.upscale}${S.upscale !== 'off' ? ' ' + (+lastScale.toFixed(3)) + '× boost ' + S.boost : ''})`,
     `file     ${cur.info ? [cur.info.videoCodec, cur.info.audioCodec].filter(Boolean).join(' + ') || '?' : '-'}  ${cur.info && cur.info.mode ? cur.info.mode : ''}${cur.info && cur.info.encoder ? ' (' + cur.info.encoder + ')' : ''}${cur.maxWidth ? ' ≤' + cur.maxWidth + 'px' : ''}`,
     `frames   ${stats.fps.toFixed(1)} fps decoded, ${video.getVideoPlaybackQuality ? video.getVideoPlaybackQuality().droppedVideoFrames : 0} dropped`,
     `display  ${canvas.width}×${canvas.height}  fov ${S.fov}°`,

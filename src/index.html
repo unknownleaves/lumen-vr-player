@@ -175,12 +175,22 @@
     </label>
     <label>Output scale
       <select id="scaleSel">
-        <option value="auto">Auto (match display)</option>
+        <option value="auto">Auto (match display, 1440p minimum with boost)</option>
+        <option value="h1440">1440p</option>
+        <option value="h2160">2160p (4K)</option>
         <option value="1">1× (sharpen only)</option>
         <option value="1.5">1.5×</option>
         <option value="2">2×</option>
         <option value="3">3×</option>
         <option value="4">4×</option>
+      </select>
+    </label>
+    <label>Quality boost
+      <select id="boostSel">
+        <option value="off">Off</option>
+        <option value="light">Light (good sources)</option>
+        <option value="balanced">Balanced (most videos)</option>
+        <option value="strong">Strong (low quality / streams)</option>
       </select>
     </label>
     <label>Sharpness <output id="sharpOut">50%</output>

@@ -897,30 +897,66 @@ function startSensing(token, info) {
   const hint = formatHints(fileName, info);
   if (hint.projection && hint.stereo) return;          // the name/metadata already say everything
   if (hint.projection === 'flat' && hint.stereo === 'mono') return;
-  const plan = [0.3, 1.5, 3, 5, 8, 12];                // seconds of playback at which to look
+  sense.done = false;
+  // 1) Look through the whole file with a hidden copy, so intros and title cards don't matter and it works while paused.
+  if (!cur.streamed && !cur.live && cur.url) probeSample(token);
+  // 2) Also look at what's playing (the only way for live and converted streams).
+  const plan = [0.3, 1.5, 3, 5, 8, 12, 20, 30];        // seconds of playback at which to look
   const tick = () => {
-    if (sense.token !== cur.token || sense.manual) return;
+    if (sense.token !== cur.token || sense.manual || sense.done) return;
     if (video.readyState >= 2 && (video.currentTime >= plan[sense.shots] || (video.paused && sense.shots === 0))) {
       sense.shots++;
-      const r = senseFrame();
+      const r = senseFrame(video);
       if (r === false) return;                            // can't read pixels (protected cross-site stream)
-      sense.results.push(r);
-      const v = vote(sense.results, 2);
-      if (v) return applySensed(v);
+      if (senseRecord(r)) return;
     }
     if (sense.shots < plan.length) sense.timer = setTimeout(tick, 250);
   };
   sense.timer = setTimeout(tick, 200);
 }
-function senseFrame() {
-  const vw = video.videoWidth, vh = video.videoHeight;
+/** Add one frame's verdict; returns true once a VR/3D layout has been settled. Plain or 2D frames never end the search. */
+function senseRecord(r) {
+  if (sense.done) return true;
+  sense.results.push(r);
+  const v = vote(sense.results, 2);
+  if (v && !(v.projection === 'flat' && v.stereo === 'mono')) { sense.done = true; applySensed(v); return true; }
+  return false;
+}
+const waitFor = (el, ev, ms) => new Promise((res, rej) => {
+  const t = setTimeout(() => { el.removeEventListener(ev, ok); rej(new Error('timeout')); }, ms);
+  const ok = () => { clearTimeout(t); res(); };
+  el.addEventListener(ev, ok, { once: true });
+});
+async function probeSample(token) {
+  const pv = document.createElement('video');
+  pv.muted = true; pv.preload = 'auto'; pv.playsInline = true;
+  if (video.crossOrigin) pv.crossOrigin = video.crossOrigin;
+  try {
+    pv.src = cur.url;
+    await waitFor(pv, 'loadedmetadata', 10000);
+    const d = pv.duration;
+    if (!isFinite(d) || d < 2) return;
+    for (const f of [0.1, 0.2, 0.35, 0.5, 0.65, 0.8, 0.9]) {
+      if (sense.token !== token || sense.manual || sense.done) break;
+      pv.currentTime = d * f;
+      await waitFor(pv, 'seeked', 10000);
+      if (pv.readyState < 2) await waitFor(pv, 'loadeddata', 5000).catch(() => {});
+      const r = senseFrame(pv);
+      if (r === false) break;
+      if (sense.token !== token || senseRecord(r)) break;
+    }
+  } catch { /* slow or unreadable source: playback sampling still runs */ }
+  finally { pv.removeAttribute('src'); pv.load(); }
+}
+function senseFrame(el) {
+  const vw = el.videoWidth, vh = el.videoHeight;
   if (!vw || !vh) return null;
   const { w, h } = senseSize(vw, vh);
   try {
     const c = sense.canvas || (sense.canvas = document.createElement('canvas'));
     c.width = w; c.height = h;
     const ctx = c.getContext('2d', { willReadFrequently: true });
-    ctx.drawImage(video, 0, 0, w, h);
+    ctx.drawImage(el, 0, 0, w, h);
     return analyzeFrame(toLuma(ctx.getImageData(0, 0, w, h).data, w, h), w, h);
   } catch { return false; }
 }

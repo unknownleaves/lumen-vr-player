@@ -93,9 +93,12 @@ export function pairSimilarity(A, B, w, h) {
     }
     scores.push(best);
   }
-  if (textured < 6) return null;                              // too little detail in this frame to judge
+  if (textured < 2) return null;                              // too little detail in this frame to judge
   scores.sort((p, q) => p - q);
-  return scores[Math.floor(scores.length / 2)];
+  const med = scores[Math.floor(scores.length / 2)];
+  // With only a few detailed blocks (a title card with a logo in each half) the match must be near-perfect.
+  if (textured < 6 && med < 0.9) return null;
+  return med;
 }
 
 /** Dark, plain corners with picture reaching the sides = a fisheye circle. Returns 0..1. */
@@ -160,7 +163,7 @@ export function poleStretch(E, w, h) {
  */
 export function analyzeFrame(L, w, h) {
   const all = stats(L);
-  if (all.std < 0.03 || all.mean < 0.03) return null;        // black / fade / title card
+  if (all.std < 0.012 || all.mean < 0.03) return null;       // black, blank or fading
 
   // --- stereo layout ---
   // Black bars of a letterboxed film are identical in both halves; compare only the picture between them.
@@ -178,11 +181,14 @@ export function analyzeFrame(L, w, h) {
   const STEREO_MIN = 0.72;  // measured: real stereo pairs ≥ 0.77, ordinary pictures ≤ 0.70
   // Guards against look-alikes: a centred symmetric object (its halves are mirror images) and repeating
   // textures (every part looks like every other, so both layouts score high). Both scores must be measurable.
-  if (sbs != null && tb != null) {
-    if (sbs >= STEREO_MIN && sbs > tb + 0.15) {
+  // When one comparison can't be measured (a mostly blank title card), the other must be near-perfect.
+  const sbsOk = sbs != null && (tb != null ? sbs >= STEREO_MIN && sbs > tb + 0.15 : sbs >= 0.9);
+  const tbOk = tb != null && (sbs != null ? tb >= STEREO_MIN && tb > sbs + 0.15 : tb >= 0.9);
+  {
+    if (sbsOk) {
       const mirror = pairSimilarity(left, flip(right, hw, sh, true), hw, sh);
       if (mirror == null || sbs > mirror + 0.15) { stereo = 'sbs'; stereoConf = sbs; }
-    } else if (tb >= STEREO_MIN && tb > sbs + 0.15) {
+    } else if (tbOk) {
       const mirror = pairSimilarity(upper, flip(lower, w, hh, false), w, hh);
       if (mirror == null || tb > mirror + 0.15) { stereo = 'tb'; stereoConf = tb; }
     }
@@ -214,6 +220,8 @@ export function analyzeFrame(L, w, h) {
     else if (stereo === 'sbs' && totalAR > 1.9 && totalAR < 2.15) { projection = 'equi180'; projConf = 0.6; }
   }
 
+  // A frame that gave no measurable evidence at all says nothing (rather than "2D").
+  if (sbs == null && tb == null && seam == null && pole == null && fish === 0) return null;
   const confidence = projection === 'flat' ? stereoConf : stereo === 'mono' ? projConf : Math.max(projConf, stereoConf);
   return { stereo, projection, confidence, scores: { sbs, tb, fish, seam, pole, eyeAR, totalAR } };
 }

@@ -154,7 +154,7 @@ Lumen picks the format in this order:
 
 1. **Your choice.** A format you pick in the Format menu is remembered for that file and always wins.
 2. **The file name and metadata.** Tags such as `_360`, `_180`, `_SBS`, `_TB`, `_LR`, `fisheye`, or the VR metadata that cameras write.
-3. **The picture itself (new in 1.7).** When the name and metadata say nothing, Lumen looks at a few frames as the video starts and recognises two eye views side by side or stacked, the round image of fisheye VR180 cameras, the joined-up edges and stretched poles of a 360° panorama, and the stretched poles of 180° video. It switches only when two frames agree and tells you what it found. Ordinary videos stay 2D: a wide film isn't treated as 360° on its shape alone.
+3. **The picture itself (new in 1.7).** When the name and metadata say nothing, Lumen looks at frames from across the whole video (so intros, title cards and pausing don't matter) and recognises two eye views side by side or stacked, the round image of fisheye VR180 cameras, the joined-up edges and stretched poles of a 360° panorama, and the stretched poles of 180° video. It switches only when two frames agree and tells you what it found. Ordinary videos stay 2D: a wide film isn't treated as 360° on its shape alone.
 
 Turn picture detection off in Settings → *Detect VR and 3D from the picture*. **Auto-detect** in the Format menu forgets a saved choice and runs detection again.
 

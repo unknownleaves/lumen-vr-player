@@ -1,7 +1,8 @@
 import { Renderer } from './gl.js';
 import { XRPlayer } from './xr.js';
 import { AIUpscaler } from './ai.js';
-import { detectFormat, eyeAspect } from './detect.js';
+import { detectFormat, eyeAspect, formatHints, chooseFormat } from './detect.js';
+import { analyzeFrame, vote, toLuma, senseSize } from './vrsense.js';
 import { Queue } from './queue.js';
 import { parsePlaylist, isHlsPlaylist, groupsOf, looksLikeM3U, looksLikeList, isDashUrl, isStreamUrl, directListUrl, isVideoSitePage } from './m3u.js';
 import { perspective, multiply, invert, rotX, rotY } from './math.js';
@@ -28,7 +29,7 @@ const canvas = $('stage');
 // State
 const DEFAULTS = {
   upscale: 'gpu', scale: 'auto', sharpness: 0.5, boost: 'balanced', desktopStereo: 'left',
-  aiApply: 'paused', tile: 256, backend: 'auto', fov: 90, volume: 1, muted: false, lastModel: '', gyro: true, speed: 1, slowSound: 'pitch', slowTipShown: false,
+  aiApply: 'paused', tile: 256, backend: 'auto', fov: 90, volume: 1, muted: false, lastModel: '', gyro: true, autoVR: true, speed: 1, slowSound: 'pitch', slowTipShown: false,
 };
 const S = Object.assign({}, DEFAULTS, load('lumen.settings', {}));
 const F = { projection: 'flat', stereo: 'mono', swap: false };   // current file's format
@@ -280,6 +281,7 @@ async function playItem(item, { autoplay = true, force = null, at = 0 } = {}) {
     const remembered = load('lumen.fmt.' + fileName, null);
     Object.assign(F, remembered || detectFormat(fileName, video.videoWidth, video.videoHeight, info));
     syncUI();
+    if (!remembered) startSensing(token, info);
     if (autoplay) video.play().catch(() => { /* autoplay may need a click */ });
   }, { once: true });
   renderQueue();
@@ -843,8 +845,14 @@ function buildPops() {
   }
   fp.append(document.createElement('hr'));
   const auto = document.createElement('button');
-  auto.innerHTML = '<span>Auto-detect</span><small>from filename</small>';
-  auto.onclick = () => { localStorage.removeItem('lumen.fmt.' + fileName); setFormat(detectFormat(fileName, video.videoWidth, video.videoHeight), false); closePops(); };
+  auto.innerHTML = '<span>Auto-detect</span><small>name + picture</small>';
+  auto.onclick = () => {
+    localStorage.removeItem('lumen.fmt.' + fileName);
+    setFormat(detectFormat(fileName, video.videoWidth, video.videoHeight, cur.info), false, true);
+    toast('Auto-detecting format…');
+    startSensing(cur.token, cur.info);
+    closePops();
+  };
   fp.append(auto);
 
   const up = $('upPop');
@@ -878,14 +886,60 @@ $('fmtBtn').onclick = (e) => { e.stopPropagation(); const h = $('fmtPop').hidden
 $('upBtn').onclick = (e) => { e.stopPropagation(); const h = $('upPop').hidden; closePops(); buildPops(); $('upPop').hidden = !h; };
 document.addEventListener('click', (e) => { if (!e.target.closest('.pop-wrap')) closePops(); });
 
-function setFormat(f, remember = $('rememberChk').checked) {
+// ---- Picture-based VR detection --------------------------------------------------------------
+// When the name and metadata don't settle the format, look at a few frames as the video starts
+// (early ones are often black or titles) and switch once two agree. A format you pick yourself always wins.
+const sense = { token: 0, results: [], timer: 0, canvas: null, info: null };
+function startSensing(token, info) {
+  clearTimeout(sense.timer);
+  Object.assign(sense, { token, results: [], info, manual: false, shots: 0 });
+  if (!S.autoVR) return;
+  const hint = formatHints(fileName, info);
+  if (hint.projection && hint.stereo) return;          // the name/metadata already say everything
+  if (hint.projection === 'flat' && hint.stereo === 'mono') return;
+  const plan = [0.3, 1.5, 3, 5, 8, 12];                // seconds of playback at which to look
+  const tick = () => {
+    if (sense.token !== cur.token || sense.manual) return;
+    if (video.readyState >= 2 && (video.currentTime >= plan[sense.shots] || (video.paused && sense.shots === 0))) {
+      sense.shots++;
+      const r = senseFrame();
+      if (r === false) return;                            // can't read pixels (protected cross-site stream)
+      sense.results.push(r);
+      const v = vote(sense.results, 2);
+      if (v) return applySensed(v);
+    }
+    if (sense.shots < plan.length) sense.timer = setTimeout(tick, 250);
+  };
+  sense.timer = setTimeout(tick, 200);
+}
+function senseFrame() {
+  const vw = video.videoWidth, vh = video.videoHeight;
+  if (!vw || !vh) return null;
+  const { w, h } = senseSize(vw, vh);
+  try {
+    const c = sense.canvas || (sense.canvas = document.createElement('canvas'));
+    c.width = w; c.height = h;
+    const ctx = c.getContext('2d', { willReadFrequently: true });
+    ctx.drawImage(video, 0, 0, w, h);
+    return analyzeFrame(toLuma(ctx.getImageData(0, 0, w, h).data, w, h), w, h);
+  } catch { return false; }
+}
+function applySensed(v) {
+  const f = chooseFormat(fileName, video.videoWidth, video.videoHeight, sense.info, v);
+  if (f.projection === F.projection && f.stereo === F.stereo) return;
+  setFormat(f, false, true);
+  if (f.projection !== 'flat' || f.stereo !== 'mono') toast(`Detected ${fmtLabel()} · change it in the Format menu`, 4500);
+}
+
+function setFormat(f, remember = $('rememberChk').checked, auto = false) {
+  if (!auto) sense.manual = true;                        // the user chose: stop auto-detection for this video
   Object.assign(F, f);
   if (f.swap === undefined) F.swap = $('swapChk').checked;
   if (remember && fileName) save('lumen.fmt.' + fileName, F);
   yaw = 0; pitch = 0; dirty = true;
   resetZoom(false);
   syncUI();
-  toast(fmtLabel());
+  if (!auto) toast(fmtLabel());
 }
 
 function setBoost(v) {
@@ -909,6 +963,7 @@ function syncUI() {
   $('projSel').value = F.projection;
   $('stereoSel').value = F.stereo;
   $('swapChk').checked = !!F.swap;
+  $('autoVRChk').checked = !!S.autoVR;
   $('deskStereoSel').value = S.desktopStereo;
   $('upSel').value = S.upscale;
   $('scaleSel').value = String(S.scale);
@@ -949,6 +1004,7 @@ function gpuBadge(s) {
 
 $('projSel').onchange = (e) => setFormat({ projection: e.target.value, stereo: F.stereo });
 $('stereoSel').onchange = (e) => setFormat({ projection: F.projection, stereo: e.target.value });
+$('autoVRChk').onchange = (e) => { S.autoVR = e.target.checked; persist(); if (S.autoVR && video.src) startSensing(cur.token, cur.info); };
 $('swapChk').onchange = (e) => setFormat({ projection: F.projection, stereo: F.stereo, swap: e.target.checked });
 $('deskStereoSel').onchange = (e) => { S.desktopStereo = e.target.value; persist(); };
 $('upSel').onchange = (e) => setUpscale(e.target.value);

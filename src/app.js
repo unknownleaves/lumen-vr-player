@@ -846,13 +846,7 @@ function buildPops() {
   fp.append(document.createElement('hr'));
   const auto = document.createElement('button');
   auto.innerHTML = '<span>Auto-detect</span><small>name + picture</small>';
-  auto.onclick = () => {
-    localStorage.removeItem('lumen.fmt.' + fileName);
-    setFormat(detectFormat(fileName, video.videoWidth, video.videoHeight, cur.info), false, true);
-    toast('Auto-detecting format…');
-    startSensing(cur.token, cur.info);
-    closePops();
-  };
+  auto.onclick = () => { autoDetectFormat(); closePops(); };
   fp.append(auto);
 
   const up = $('upPop');
@@ -879,6 +873,13 @@ function buildPops() {
   more.innerHTML = '<span>More settings…</span>';
   more.onclick = () => { closePops(); $('panel').hidden = false; };
   up.append(more);
+}
+
+function autoDetectFormat() {
+  localStorage.removeItem('lumen.fmt.' + fileName);
+  setFormat(detectFormat(fileName, video.videoWidth, video.videoHeight, cur.info), false, true);
+  toast('Auto-detecting format…');
+  startSensing(cur.token, cur.info);
 }
 
 function closePops() { $('fmtPop').hidden = true; $('upPop').hidden = true; }
@@ -916,7 +917,7 @@ function startSensing(token, info) {
 }
 /** Add one frame's verdict; returns true once a VR/3D layout has been settled. Plain or 2D frames never end the search. */
 function senseRecord(r) {
-  if (sense.done) return true;
+  if (sense.done || sense.manual) return true;      // a format the user picked always wins, even over a late result
   sense.results.push(r);
   const v = vote(sense.results, 2);
   if (v && !(v.projection === 'flat' && v.stereo === 'mono')) { sense.done = true; applySensed(v); return true; }
@@ -961,6 +962,7 @@ function senseFrame(el) {
   } catch { return false; }
 }
 function applySensed(v) {
+  if (sense.manual) return;
   const f = chooseFormat(fileName, video.videoWidth, video.videoHeight, sense.info, v);
   if (f.projection === F.projection && f.stereo === F.stereo) return;
   setFormat(f, false, true);
@@ -996,6 +998,7 @@ async function setUpscale(v) {
 }
 
 function syncUI() {
+  renderStatusLine();
   $('projSel').value = F.projection;
   $('stereoSel').value = F.stereo;
   $('swapChk').checked = !!F.swap;
@@ -1124,7 +1127,8 @@ if (android) {
   for (const ev of ['pause', 'ended']) video.addEventListener(ev, () => android.keepScreenOn(false));
 }
 function recenter() { yaw = 0; pitch = 0; gyroYaw0 = null; if (zoom > 1) resetZoom(false); if (xr.active) xr.recenter(); }
-function toggleStats() { $('stats').hidden = !$('stats').hidden; renderStats(); }
+function toggleStats(show = $('stats').hidden) { $('stats').hidden = !show; $('infoBtn').classList.toggle('on', show); renderStats(); }
+$('infoBtn').onclick = () => toggleStats();
 async function toggleVR() {
   if (xr.active) return xr.exit();
   if ($('vrBtn').disabled) return toast('No VR headset detected. Start SteamVR / Quest Link / your OpenXR runtime, then restart the app.', 5000);
@@ -1191,14 +1195,42 @@ function updateTimeline() {
   }
   const d = totalTime();
   const f = d ? Math.min(1, curTime() / d) : 0;
-  $('played').style.width = f * 100 + '%';
+  setArc('played', f, true);
   if (!seeking) $('seek').value = Math.round(f * 1000);
   if (!seeking) $('cur').textContent = fmt(curTime());
   $('dur').textContent = fmt(d);
-  if (d && video.buffered.length) $('buffered').style.width = Math.min(100, ((cur.offset + video.buffered.end(video.buffered.length - 1)) / d) * 100) + '%';
+  if (d && video.buffered.length) setArc('buffered', Math.min(1, (cur.offset + video.buffered.end(video.buffered.length - 1)) / d));
+}
+/** The seek line is a shallow arc, M0 34 Q600 0 1200 34: draw its first part up to fraction f (exact sub-curve). */
+function setArc(id, f, knob = false) {
+  f = Math.max(0, Math.min(1, f || 0));
+  const y = 34 * (1 - 2 * f + 2 * f * f);
+  $(id).setAttribute('d', f > 0 ? `M0 34 Q${600 * f} ${34 - 34 * f} ${1200 * f} ${y}` : '');
+  if (knob) { $('seekKnob').style.left = f * 100 + '%'; $('seekKnob').style.top = (y / 40) * 100 + '%'; }
 }
 
 function renderStats() {
+  const o = renderer.output;
+  const q = video.getVideoPlaybackQuality ? video.getVideoPlaybackQuality().droppedVideoFrames : 0;
+  const it = (k, v, c = '') => `<span>${k} <b class="${c}">${esc(String(v))}</b></span>`;
+  const items = [
+    it('SRC', `${video.videoWidth}×${video.videoHeight}${cur.info && cur.info.videoCodec ? ' ' + cur.info.videoCodec.toUpperCase() : ''}`),
+    it('OUT', o ? `${o.w}×${o.h}` : '-', 'c'),
+    it('UPSCALE', S.upscale === 'off' ? 'OFF' : S.upscale.toUpperCase()),
+    it('BOOST', S.boost.toUpperCase()),
+    it('FORMAT', fmtLabel(), 'v'),
+    it('PATH', ((cur.info && cur.info.mode) || 'direct').toUpperCase() + (cur.info && cur.info.encoder ? ' · ' + cur.info.encoder : '')),
+    it('FPS', stats.fps.toFixed(1)),
+    `<span><b class="${q ? '' : 'g'}">● ${q} DROPPED</b></span>`,
+  ];
+  if (ai.ready) items.push(it('AI', `${ai.modelName} ${ai.scale}× ${ai.backend} · ${(stats.aiMs / 1000).toFixed(2)} s`));
+  if (xr.active) items.push(it('XR', 'HEADSET'));
+  items.push('<span class="end">I TO HIDE</span>');
+  $('stats').innerHTML = items.join('');
+  updateUpBadge();
+}
+
+function renderStatsText() {   // the old multi-line readout, kept for reference in bug reports
   const o = renderer.output;
   const lines = [
     `source   ${video.videoWidth}×${video.videoHeight}  ${fmtLabel()}`,
@@ -1209,8 +1241,7 @@ function renderStats() {
   ];
   if (ai.ready) lines.push(`ai       ${ai.modelName} ${ai.scale}× ${ai.backend}`, `ai frame ${(stats.aiMs / 1000).toFixed(2)} s / ${stats.aiTiles} tiles`);
   if (xr.active) lines.push('xr       headset active');
-  $('stats').textContent = lines.join('\n');
-  updateUpBadge();
+  return lines.join('\n');
 }
 
 // Look-around, compare divider, click-to-play
@@ -1358,7 +1389,7 @@ window.addEventListener('keydown', (e) => {
     case '[': setSpeed(-1); break;
     case ']': setSpeed(1); break;
     case '?': $('help').hidden = !$('help').hidden; break;
-    case 'Escape': $('help').hidden = true; $('streamDlg').hidden = true; $('panel').hidden = true; $('library').hidden = true; toggleQueue(false); closePops(); break;
+    case 'Escape': $('recent').hidden = true; $('help').hidden = true; $('streamDlg').hidden = true; $('panel').hidden = true; $('library').hidden = true; toggleQueue(false); closePops(); break;
     default: return;
   }
   if (handled) e.preventDefault();
@@ -1415,6 +1446,7 @@ function renderHome() {
   // Resume the video that's loaded right now
   const hasCurrent = !!(cur.item && video.getAttribute('src'));
   $('resumeBtn').hidden = !hasCurrent;
+  document.body.classList.toggle('has-resume', hasCurrent);
   if (hasCurrent) {
     $('resumeName').textContent = cur.item.name;
     $('resumeTime').textContent = totalTime() ? `${fmt(curTime())} / ${fmt(totalTime())}` : '';
@@ -1423,10 +1455,23 @@ function renderHome() {
   const canReopen = (r) => (r.path && host) || (r.lib && server) || r.url;
   const list = load('lumen.recent', []).filter(canReopen).filter((r) => !hasCurrent || itemKey(r) !== itemKey(cur.item));
   const pos = load('lumen.positions', {});
-  $('recent').hidden = !list.length;
+  const ol = $('orbitList');
+  ol.innerHTML = '';
+  for (const r of list.slice(0, 5)) {
+    const li = document.createElement('li');
+    const p = pos[itemKey(r)];
+    const k = orbitKind(r);
+    li.innerHTML = `<button class="orb ${k.cls}"><span class="nm">${esc(r.name)}</span><span class="meta">${esc(k.label)} · ${p ? 'at ' + fmt(p) : ago(r.at)}</span></button>`;
+    li.firstChild.title = r.name;
+    li.firstChild.onclick = () => openRecent(r);
+    ol.append(li);
+  }
+  $('recentAll').hidden = list.length <= 5;
+  $('recentAll').textContent = `All recently played (${list.length})`;
+  renderStatusLine();
   const ul = $('recentList');
   ul.innerHTML = '';
-  for (const r of list.slice(0, 8)) {
+  for (const r of list.slice(0, 40)) {
     const li = document.createElement('li');
     const p = pos[itemKey(r)];
     li.innerHTML = `<svg><use href="#i-play"/></svg><span class="nm" title="${esc(r.name)}">${esc(r.name)}</span><span class="meta">${p ? 'at ' + fmt(p) + ' · ' : ''}${ago(r.at)}</span>`;
@@ -1435,7 +1480,32 @@ function renderHome() {
   }
 }
 
+function orbitKind(r) {
+  if (r.url && !/\.(mp4|mkv|webm|mov|m4v|avi)(\?|$)/i.test(r.url)) return { cls: '', label: 'Stream' };
+  const f = detectFormat(r.name || '', 0, 0);
+  const st = f.stereo !== 'mono' ? ' 3D' : '';
+  if (f.projection === 'equi360') return { cls: 'k-360', label: '360°' + st };
+  if (f.projection !== 'flat') return { cls: 'k-vr3d', label: '180°' + st };
+  return { cls: st ? 'k-vr3d' : '', label: st ? '3D' : (r.name.split('.').pop() || 'video').slice(0, 5) };
+}
+function renderStatusLine() {
+  const parts = [`Upscale ${S.upscale}`, `Boost ${S.boost}`, `Auto-detect ${S.autoVR ? 'on' : 'off'}`];
+  const srv = serverLabel();
+  if (srv) parts.push('Server ' + srv);
+  $('statusLine').textContent = parts.join(' · ');
+  $('serverChip').hidden = !srv;
+  $('serverChip').textContent = srv ? srv.toUpperCase() : '';
+}
+function serverLabel() {
+  try {
+    if (android) { const s = android.getServer(); return s ? new URL(s).hostname : ''; }
+    if (server) return location.hostname;
+  } catch {}
+  return '';
+}
+
 async function openRecent(r) {
+  $('recent').hidden = true;
   const item = { name: r.name, path: r.path, lib: r.lib, url: r.url };
   const at = load('lumen.positions', {})[itemKey(r)] || 0;
   const i = queue.add([item], { after: queue.index >= 0 });
@@ -1468,7 +1538,12 @@ $('endHome').onclick = () => { hideEndCard(); goHome(); };
 $('endReplay').onclick = () => { hideEndCard(); seekTo(0); video.play().catch(() => {}); };
 $('endOpen').onclick = () => { hideEndCard(); goHome(); openDialog(false); };
 $('resumeBtn').onclick = resumePlayer;
-$('recentClear').onclick = () => { save('lumen.recent', []); renderHome(); };
+$('recentClear').onclick = () => { save('lumen.recent', []); $('recent').hidden = true; renderHome(); };
+$('recentAll').onclick = () => { $('recent').hidden = false; };
+$('recentClose').onclick = () => { $('recent').hidden = true; };
+$('recent').onclick = (e) => { if (e.target.id === 'recent') $('recent').hidden = true; };
+$('homeLists').onclick = () => { toggleQueue(true); showQueueTab('lists'); };
+$('cmdBtn').onclick = () => openCmd();
 
 // ------------------------------------------------------------------------------------------------
 // Queue panel & saved playlists
@@ -2100,4 +2175,123 @@ syncUI();
 if (S.upscale === 'ai') { S.upscale = 'gpu'; syncUI(); }   // AI is re-enabled explicitly each session (model load can be slow)
 
 // Expose for automated tests / debugging.
+
+// ------------------------------------------------------------------------------------------------
+// Command bar (Ctrl+K): every action, searchable. Typing searches recent videos and the server library too.
+const cmd = { list: [], sel: 0 };
+function openCmd(q = '') {
+  closePops();
+  $('cmd').hidden = false;
+  document.body.classList.add('cmd-open');
+  $('cmdInput').value = q;
+  renderCmd();
+  $('cmdInput').focus();                              // at once, so the very next keystroke lands in the search box
+  $('cmdInput').setSelectionRange(q.length, q.length);
+  wake();
+}
+function closeCmd() { $('cmd').hidden = true; document.body.classList.remove('cmd-open'); }
+function cmdCatalog(q) {
+  const L = [];
+  const add = (group, label, detail, key, run, opts = {}) => L.push({ group, label, detail, key, run, ...opts });
+  const playing = document.body.classList.contains('loaded');
+  const sel = (on) => (on ? 'current' : '');
+  if (playing) {
+    add('This video', video.paused ? 'Play' : 'Pause', cur.item ? cur.item.name : '', 'Space', togglePlay, { top: true });
+    add('This video', 'Format…', fmtLabel(), 'P', () => openCmd('format '), { top: true, keep: true });
+    add('This video', 'Quality boost…', `${BOOST_UI.find((b) => b.v === S.boost).label} · ${S.upscale === 'off' ? 'upscaling off' : 'upscaling ' + S.upscale}`, 'U', () => openCmd('boost '), { top: true, keep: true });
+    add('This video', 'Speed…', S.speed + '×', '[ ]', () => openCmd('speed '), { top: true, keep: true });
+    add('This video', $('stats').hidden ? 'Show playback details' : 'Hide playback details', '', 'I', () => toggleStats(), { top: true });
+    add('This video', $('cmpBtn').classList.contains('on') ? 'Stop comparing' : 'Compare original and enhanced', '', 'C', () => $('cmpBtn').click(), { top: true });
+    add('This video', xr.active ? 'Exit VR headset' : 'Enter VR headset', '', 'V', toggleVR, { top: true });
+    add('This video', 'Recenter view', '', 'R', recenter);
+    add('This video', 'Fullscreen', '', 'F', toggleFullscreen);
+    add('This video', 'Back to start', '', 'Backspace', goHome, { top: true });
+    for (const f of FORMATS) if (f !== 'sep') add('Format', 'Format: ' + f.label, sel(f.projection === F.projection && f.stereo === F.stereo), '', () => setFormat({ projection: f.projection, stereo: f.stereo }));
+    add('Format', 'Format: Auto-detect', 'name + picture', '', autoDetectFormat);
+    for (const v of SPEEDS) add('Speed', `Speed ${v}×`, sel(v === S.speed), '', () => applySpeed(v, true));
+    add('Queue', 'Next video', '', 'N', () => playNext(false), { top: true });
+    add('Queue', 'Previous video', '', 'B', playPrev);
+    add('Queue', 'Repeat: ' + ({ off: 'off', all: 'all', one: 'one' }[queue.repeat] || 'off') + ' → change', '', 'T', () => $('repeatBtn').click());
+    add('Queue', queue.shuffle ? 'Shuffle: on → turn off' : 'Shuffle: off → turn on', '', 'H', () => $('shuffleBtn').click());
+    add('Queue', 'Up next & playlists', '', 'Q', () => toggleQueue(true), { top: true });
+  } else if (cur.item && video.getAttribute('src')) {
+    add('Jump to', 'Resume', `${cur.item.name} at ${fmt(curTime())}`, 'Enter', resumePlayer, { top: true });
+  }
+  for (const u of UPS) add('Quality', 'Upscaling: ' + u.label, sel(S.upscale === u.v) || u.sub, '', () => setUpscale(u.v));
+  for (const b of BOOST_UI) add('Quality', 'Quality boost: ' + b.label, sel(S.boost === b.v) || b.sub || '', '', () => setBoost(b.v));
+  add('Open', 'Open videos', server ? 'from the server library' : '', 'O', () => openDialog(false), { top: !playing });
+  add('Open', 'Open a stream link or channel list', 'saved links too', '', openStreamDialog, { top: !playing });
+  if (server) add('Open', 'Browse the server library', '', '', () => openLibrary(), { top: !playing });
+  add('Open', 'Playlists', '', '', () => { toggleQueue(true); showQueueTab('lists'); }, { top: !playing });
+  add('Open', 'Load an AI upscaling model', 'ONNX', '', browseModel);
+  add('App', 'Settings', '', 'S', () => { $('panel').hidden = false; }, { top: !playing });
+  add('App', 'Keyboard shortcuts', '', '?', () => { $('help').hidden = false; });
+  if (!$('updSection').hidden) add('App', 'Check for updates', '', '', () => { $('panel').hidden = false; $('updCheckBtn').click(); });
+  const pos = load('lumen.positions', {});
+  for (const r of load('lumen.recent', []).filter((r) => (r.path && host) || (r.lib && server) || r.url).slice(0, 40)) {
+    const p = pos[itemKey(r)];
+    add('Recently played', r.name, `${orbitKind(r).label} · ${p ? 'at ' + fmt(p) : ago(r.at)}`, '', () => openRecent(r), { top: !playing && L.filter((x) => x.group === 'Recently played').length < 3 });
+  }
+  if (server && q.trim()) add('Library', `Search the library for “${q.trim()}”`, '', 'Enter', async () => {
+    await openLibrary();
+    $('libSearch').value = q.trim();
+    $('libSearch').dispatchEvent(new Event('input'));
+  });
+  return L;
+}
+function renderCmd() {
+  const q = $('cmdInput').value.toLowerCase().trim();
+  const words = q.split(/\s+/).filter(Boolean);
+  const all = cmdCatalog($('cmdInput').value);
+  cmd.list = !words.length ? all.filter((c) => c.top)
+    : all.filter((c) => { const h = `${c.group} ${c.label} ${c.detail}`.toLowerCase(); return words.every((w) => h.includes(w)); }).slice(0, 60);
+  cmd.sel = Math.min(cmd.sel, Math.max(0, cmd.list.length - 1));
+  const box = $('cmdList');
+  box.innerHTML = '';
+  if (!cmd.list.length) { box.innerHTML = '<div class="none">Nothing matches. Try “format”, “boost”, “speed” or a video name.</div>'; return; }
+  let group = '';
+  cmd.list.forEach((c, i) => {
+    if (c.group !== group) { group = c.group; const h = document.createElement('div'); h.className = 'grp-h'; h.textContent = group; box.append(h); }
+    const b = document.createElement('button');
+    b.setAttribute('role', 'option');
+    b.className = i === cmd.sel ? 'sel' : '';
+    b.innerHTML = `<span>${esc(c.label)}</span><span class="d">${c.detail ? '· ' + esc(c.detail) : ''}</span><span class="k">${esc(c.key || '')}</span>`;
+    // Only a real mouse movement picks a row: a pointer resting where the list opens must not steal Enter.
+    b.onmousemove = (e) => { if (!e.movementX && !e.movementY) return; cmd.sel = i; for (const x of box.querySelectorAll('button')) x.classList.toggle('sel', x === b); };
+    b.onclick = () => runCmd(c);
+    box.append(b);
+  });
+  const s = box.querySelector('button.sel');
+  if (s) s.scrollIntoView({ block: 'nearest' });
+}
+function runCmd(c) {
+  if (!c) return;
+  if (!c.keep) closeCmd();
+  c.run();
+}
+$('cmdInput').addEventListener('input', () => { cmd.sel = 0; renderCmd(); });
+$('cmdInput').addEventListener('keydown', (e) => {
+  e.stopPropagation();
+  if (e.key === 'ArrowDown') { cmd.sel = Math.min(cmd.list.length - 1, cmd.sel + 1); renderCmd(); e.preventDefault(); }
+  else if (e.key === 'ArrowUp') { cmd.sel = Math.max(0, cmd.sel - 1); renderCmd(); e.preventDefault(); }
+  else if (e.key === 'Enter') { runCmd(cmd.list[cmd.sel]); e.preventDefault(); }
+  else if (e.key === 'Escape' || ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k')) { closeCmd(); e.preventDefault(); }
+});
+$('cmd').onclick = (e) => { if (e.target.id === 'cmd') closeCmd(); };
+window.addEventListener('keydown', (e) => {
+  const typing = e.target.matches('input[type=text], input[type=search], input[type=url], textarea, select');
+  if ((e.ctrlKey || e.metaKey) && !e.altKey && e.key.toLowerCase() === 'k') { e.preventDefault(); $('cmd').hidden ? openCmd() : closeCmd(); }
+  else if (e.key === '/' && !typing && $('cmd').hidden) { e.preventDefault(); openCmd(); }
+}, true);
+
+// View compass for 360°/180°: which way you're looking.
+setInterval(() => {
+  const show = document.body.classList.contains('loaded') && F.projection !== 'flat' && !xr.active;
+  $('compass').hidden = !show;
+  if (!show) return;
+  const deg = (r) => Math.round((r * 180) / Math.PI);
+  $('compassCone').style.transform = `rotate(${-deg(yaw)}deg)`;
+  $('compassText').textContent = `VIEW ${deg(-yaw)}° ${deg(pitch)}°`;
+}, 150);
+
 window.__lumen = { renderer, ai, F, S, queue, cur, zoomAt, panBy, resetZoom, zoomState: () => ({ zoom, zu, zv, rect: flatRect() }), setFormat, setUpscale, openPayload, addAndPlay, seekTo, loadModel, state: () => ({ yaw, pitch, aiValid, lastScale, time: curTime(), total: totalTime() }) };

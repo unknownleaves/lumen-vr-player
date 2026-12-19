@@ -89,9 +89,19 @@ docker run -d --name lumen-vr-player -p 8095:8080 -p 8445:8443 \
 
 ## Screenshots
 
-| A/B compare (original \| enhanced) | Settings |
+| Start screen: your recent videos in orbit | Command bar (Ctrl+K) |
 |---|---|
-| <img src="docs/screenshot-compare.png" width="420"> | <img src="docs/screenshot-settings.png" width="420"> |
+| <img src="docs/screenshot-home.png" width="420"> | <img src="docs/screenshot-commands.png" width="420"> |
+| **Settings** | **A/B compare (original \| enhanced)** |
+| <img src="docs/screenshot-settings.png" width="420"> | <img src="docs/screenshot-compare.png" width="420"> |
+
+### The Orbital interface (new in 1.8)
+
+- **One continuous space.** The top bar and its search field stay put on every screen; **Resume** flies you into the sphere and the picture opens out of it; the start dock reshapes into the playback dock.
+- **Command bar: Ctrl+K** (or `/`, or the search field). Type to find anything: *format 360*, *boost strong*, *speed 0.5*, a recent video's name, or a library search when connected to a server. Arrow keys and Enter, Esc to close.
+- **Playback details: I** (or the ⓘ button) slides out a strip with source and output size, upscaling, boost, detected format, playback path, frame rate and dropped frames.
+- **View compass** for 360° and 180° video shows which way you're looking.
+- Phones get the same design: a smaller sphere, recent videos as cards and a five-button bar at the bottom.
 
 ## Quick start (run from source)
 

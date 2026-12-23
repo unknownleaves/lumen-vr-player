@@ -6,6 +6,7 @@ const RAW = 'https://raw.githubusercontent.com/unknownleaves/lumen-vr-player/mai
 export const STARTERS = [
   { name: 'USA TV', note: 'News, weather and Al Jazeera English', url: RAW + 'usa-tv.m3u' },
   { name: 'Movies', note: 'Free movie channels', url: RAW + 'movies.m3u' },
+  { name: 'Kids', note: 'Cartoons and shows for little kids', url: RAW + 'kids.m3u' },
 ];
 export const FAVS = 'favs', MINE = 'mine', ALL = 'all';
 

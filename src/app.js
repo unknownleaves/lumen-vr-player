@@ -2480,6 +2480,8 @@ const iptv = createIptv({
     if (!items.length && !looksLikeList(item.url)) return { channel: true };
     return { items };
   },
+  async dropLinks(urls) { savedLinksCache = (await LINKS.list()).filter((l) => !urls.includes(l.url)); await LINKS.saveAll(savedLinksCache); },
+  async dropPlaylist(name) { await PL.saveAll((await PL.list()).filter((p) => p.name !== name)); },
   play(items, i, name) { queue.replace(items, name); if (queue.shuffle) queue.setShuffle(false); $('library').hidden = true; playIndex(i); },
   nowUrl: () => (document.body.classList.contains('loaded') && cur.item ? cur.item.url : ''),
   pickFile: () => (host ? openDialog(false) : $('fileInput').click()),

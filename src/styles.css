@@ -517,6 +517,12 @@ body:has(#iptv:not([hidden])) :is(#controls, #top, #subs, #compass, #stats) { vi
 .tv-src:hover { background: rgba(234,240,255,.06); color: var(--ink); }
 .tv-src.on { background: rgba(94,231,255,.13); color: var(--ink); font-weight: 500; } .tv-src.on svg { color: var(--accent); }
 .tv-src.bad small { color: var(--warn); }
+.tv-row { position: relative; display: flex; align-items: center; border-radius: 14px; }
+.tv-row .tv-src { padding-right: 50px; }
+.tv-del { position: absolute; right: 4px; display: grid; place-items: center; min-width: 36px; height: 36px; padding: 0; border: 0; border-radius: 10px; background: none; color: var(--faint); cursor: pointer; font: 600 12.5px "Inter", sans-serif; }
+.tv-del svg { width: 17px; height: 17px; } .tv-del:hover { color: #FF9A9A; background: rgba(255,110,110,.14); }
+.tv-del.sure { padding: 0 11px; background: #C93A3A; color: #fff; }
+.tv-head .link.danger { color: #FF9A9A; }
 .tv-main { flex: 1; min-width: 0; display: flex; flex-direction: column; }
 .tv-head { display: flex; align-items: center; gap: 12px; min-height: 44px; flex: none; }
 .tv-head h3 { margin: 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: 600 17px/1.3 var(--display); }
@@ -551,6 +557,7 @@ body:has(#iptv:not([hidden])) :is(#controls, #top, #subs, #compass, #stats) { vi
   .tv-body { flex-direction: column; gap: 6px; }
   #tvRail { width: 100%; display: flex; gap: 6px; overflow-x: auto; overflow-y: hidden; padding: 0 0 4px; scrollbar-width: none; }
   .tv-src { width: auto; flex: none; max-width: 230px; border: 1px solid var(--line); border-radius: 999px; }
+  .tv-row { flex: none; } .tv-row .tv-src { padding-right: 46px; }
   .tv-top h2 { width: auto; }
   .tv-add-row { flex-wrap: wrap; } #tvUrl, #tvName { flex: 1 1 100%; }
 }

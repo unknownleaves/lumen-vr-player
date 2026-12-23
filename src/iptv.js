@@ -55,7 +55,7 @@ export function initials(name) {
 const PAGE = 300;
 
 /**
- * d: { $, esc, toast, storage: {list, saveAll}, links(), playlists(), readList(item) → {items} | {channel:true},
+ * d: { $, esc, toast, storage: {list, saveAll}, links(), playlists(), dropLinks(urls), dropPlaylist(name), readList(item) → {items} | {channel:true},
  *      groupsOf, looksLikeList, isStreamUrl, directListUrl, streamName, play(items, index, name), nowUrl(), pickFile() }
  */
 export function createIptv(d) {
@@ -181,7 +181,46 @@ export function createIptv(d) {
     b.innerHTML = `<svg><use href="#i-${icon}"/></svg><span>${esc(name)}</span><small>${esc(String(count))}</small>`;
     if (sel === id && !q) b.setAttribute('aria-current', 'true');
     b.onclick = () => { sel = id; group = null; q = ''; $('tvSearch').value = ''; limit = PAGE; render(); $('tvGrid').scrollTop = 0; };
-    return b;
+    if (id === ALL || id === FAVS) return b;
+    // Every list has its own delete button; the second press confirms.
+    const row = document.createElement('div');
+    row.className = 'tv-row' + (sel === id && !q ? ' on' : '');
+    const del = document.createElement('button');
+    const sure = armed === id;
+    del.className = 'tv-del' + (sure ? ' sure' : '');
+    del.title = `Delete “${name}”`;
+    del.setAttribute('aria-label', sure ? `Really delete ${name}?` : `Delete ${name}`);
+    del.innerHTML = sure ? 'Delete?' : '<svg><use href="#i-trash"/></svg>';
+    del.onclick = () => askDelete(id);
+    b.onkeydown = (e) => { if (e.key === 'Delete') { askDelete(id); $('tvRail').querySelector('.tv-del.sure')?.focus(); } };
+    row.append(b, del);
+    return row;
+  }
+  let armed = null, armTimer = 0;
+  function askDelete(id) {
+    clearTimeout(armTimer);
+    if (armed !== id) {
+      armed = id; render();
+      armTimer = setTimeout(() => { armed = null; if (isOpen()) render(); }, 4000);
+      return;
+    }
+    armed = null;
+    deleteList(id);
+  }
+  async function deleteList(id) {
+    const s = byId(id);
+    if (!s) return render();
+    if (sel === id) { sel = ALL; group = null; }
+    const msg = `Deleted “${s.name}”`;
+    if (!s.from) return commit(store.filter((x) => x.id !== id), msg);
+    try {
+      if (s.from === 'temp') temp.splice(temp.indexOf(s), 1);
+      else if (s.from === 'playlist') await d.dropPlaylist(s.name);
+      else await d.dropLinks(s.url ? [s.url] : s.items.map((c) => c.url));
+      d.toast(msg, 2600);
+    } catch (e) { d.toast(e.message, 5000); }
+    await refreshStore();
+    if (isOpen()) render();
   }
   function render(first = false) {
     const all = everything();
@@ -217,8 +256,8 @@ export function createIptv(d) {
     const own = !q && src && !src.from && sel !== FAVS;
     $('tvRefresh').hidden = !(own && src.url) && !(src?.from === 'link' && src.url && !q);
     $('tvRename').hidden = !own || sel === MINE;
-    $('tvRemove').hidden = !own || sel === MINE;
-    $('tvRemove').textContent = 'Remove';
+    $('tvRemove').hidden = !!q || sel === ALL || sel === FAVS;
+    $('tvRemove').textContent = armed === sel ? 'Delete it?' : 'Delete list';
     drawGrid(shown, { st, src, first, name: $('tvTitle').textContent });
   }
   function drawGrid(shown, { st, src, first, name }) {
@@ -305,12 +344,7 @@ export function createIptv(d) {
     input.onkeydown = (e) => { e.stopPropagation(); if (e.key === 'Enter') done(true); if (e.key === 'Escape') done(false); };
     input.onblur = () => done(true);
   };
-  $('tvRemove').onclick = () => {
-    if ($('tvRemove').textContent !== 'Remove it?') { $('tvRemove').textContent = 'Remove it?'; setTimeout(() => { $('tvRemove').textContent = 'Remove'; }, 2500); return; }
-    const s = byId(sel);
-    sel = ALL; group = null;
-    commit(store.filter((x) => x.id !== s.id), `Removed “${s.name}”`);
-  };
+  $('tvRemove').onclick = () => askDelete(sel);
   /** Keys while the section is open. Returns true when the key was used. */
   function key(e) {
     if (e.key === 'Escape') { if (!$('tvAddBox').hidden) showAdd(false); else close(); return true; }

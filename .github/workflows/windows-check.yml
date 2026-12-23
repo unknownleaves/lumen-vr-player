@@ -1,0 +1,13 @@
+name: Background check
+on: { push: { branches: [windows-check] } }
+permissions: { contents: read }
+jobs:
+  bg:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - run: npm install --no-audit --no-fund
+      - run: node test/bg.mjs

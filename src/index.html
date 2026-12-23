@@ -33,6 +33,8 @@
   <symbol id="i-grip" viewBox="0 0 24 24"><circle cx="9" cy="7" r="1.4" fill="currentColor"/><circle cx="15" cy="7" r="1.4" fill="currentColor"/><circle cx="9" cy="12" r="1.4" fill="currentColor"/><circle cx="15" cy="12" r="1.4" fill="currentColor"/><circle cx="9" cy="17" r="1.4" fill="currentColor"/><circle cx="15" cy="17" r="1.4" fill="currentColor"/></symbol>
   <symbol id="i-home" viewBox="0 0 24 24"><path d="M4 11.2 12 4.5l8 6.7V19a1.5 1.5 0 0 1-1.5 1.5H15v-5.5H9v5.5H5.5A1.5 1.5 0 0 1 4 19z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/></symbol>
   <symbol id="i-live" viewBox="0 0 24 24"><circle cx="12" cy="12" r="2.4" fill="currentColor"/><path d="M8.2 8.2a5.4 5.4 0 0 0 0 7.6M15.8 8.2a5.4 5.4 0 0 1 0 7.6M5.4 5.4a9.3 9.3 0 0 0 0 13.2M18.6 5.4a9.3 9.3 0 0 1 0 13.2" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></symbol>
+  <symbol id="i-tv" viewBox="0 0 24 24"><rect x="3" y="7" width="18" height="12.5" rx="3" fill="none" stroke="currentColor" stroke-width="1.7"/><path d="m8 3 4 4 4-4" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+  <symbol id="i-star" viewBox="0 0 24 24"><path d="m12 3.6 2.6 5.3 5.8.8-4.2 4.1 1 5.8-5.2-2.7-5.2 2.7 1-5.8-4.2-4.1 5.8-.8z" fill="var(--star, none)" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/></symbol>
   <symbol id="i-cc" viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="3" fill="none" stroke="currentColor" stroke-width="1.7"/><path d="M7 11.5h4M13.5 11.5H17M7 15h6.5M16 15h1" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></symbol>
   <symbol id="i-lock" viewBox="0 0 24 24"><rect x="5" y="10.5" width="14" height="9.5" rx="2.5" fill="none" stroke="currentColor" stroke-width="1.7"/><path d="M8.5 10.5V8a3.5 3.5 0 0 1 7 0v2.5" fill="none" stroke="currentColor" stroke-width="1.7"/></symbol>
   <symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="6.5" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="m20 20-4.2-4.2" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></symbol>
@@ -99,6 +101,7 @@
   </section>
   <nav class="dock home-dock" aria-label="Open">
     <button id="openBtn" class="dk on"><svg><use href="#i-open"/></svg><span>Open videos</span></button>
+    <button id="tvHome" class="dk"><svg><use href="#i-tv"/></svg><span>IPTV</span></button>
     <button id="streamBtn" class="dk"><svg><use href="#i-live"/></svg><span>Stream link</span></button>
     <button id="serverBtn" class="dk" hidden><svg><use href="#i-sphere"/></svg><span>Server</span></button>
     <button id="homeLists" class="dk"><svg><use href="#i-list"/></svg><span>Playlists</span></button>
@@ -149,6 +152,7 @@
       </div>
       <div class="time"><span id="cur">0:00</span><span class="sep"> / </span><span id="dur">0:00</span></div>
       <button id="infoBtn" class="icon sm" title="Playback details (I)"><svg><use href="#i-info"/></svg></button>
+      <button id="tvBtn" class="icon sm" title="Channels (G)"><svg><use href="#i-tv"/></svg></button>
       <button id="queueBtn" class="icon sm" title="Queue &amp; playlists (Q)"><svg><use href="#i-list"/></svg></button>
     </div>
     <div class="grp g-mid">
@@ -380,6 +384,7 @@
       <dt><kbd>M</kbd></dt><dd>Mute</dd>
       <dt><kbd>N</kbd> · <kbd>B</kbd></dt><dd>Next · previous video</dd>
       <dt><kbd>H</kbd> · <kbd>T</kbd></dt><dd>Shuffle · repeat (off → all → one)</dd>
+      <dt><kbd>G</kbd></dt><dd>IPTV channels</dd>
       <dt><kbd>Q</kbd></dt><dd>Queue &amp; playlists</dd>
       <dt><kbd>F</kbd> / double-click</dt><dd>Fullscreen</dd>
       <dt><kbd>O</kbd></dt><dd>Open videos</dd>
@@ -428,6 +433,33 @@
     <p class="q-note" id="plNote"></p>
   </div>
 </aside>
+
+<section id="iptv" aria-label="IPTV" hidden>
+  <header class="tv-top">
+    <h2><svg><use href="#i-tv"/></svg>IPTV</h2>
+    <label class="tv-find"><svg><use href="#i-search"/></svg><span class="sr">Search channels</span><input id="tvSearch" type="search" placeholder="Search channels" autocomplete="off" spellcheck="false"></label>
+    <button id="tvAdd" class="ghost sm"><svg><use href="#i-plus"/></svg>Add</button>
+    <button id="tvClose" class="icon sm" title="Close (Esc)"><svg><use href="#i-close"/></svg></button>
+  </header>
+  <div class="tv-add" id="tvAddBox" hidden>
+    <div class="tv-add-row">
+      <input id="tvUrl" class="q-input" type="url" inputmode="url" autocomplete="off" spellcheck="false" placeholder="Link to a channel or an M3U list" aria-label="Link to a channel or an M3U list">
+      <input id="tvName" class="q-input" type="text" autocomplete="off" placeholder="Name (optional)" aria-label="Name (optional)">
+      <button id="tvAddGo" class="primary">Add</button>
+      <button id="tvAddFile" class="ghost">Open a file…</button>
+    </div>
+    <div id="tvStarters"></div>
+  </div>
+  <div class="tv-body">
+    <nav id="tvRail" aria-label="Channel lists"></nav>
+    <div class="tv-main">
+      <div class="tv-head"><h3 id="tvTitle"></h3><span id="tvCount"></span><span class="spacer"></span>
+        <button id="tvRefresh" class="link">Refresh</button><button id="tvRename" class="link">Rename</button><button id="tvRemove" class="link">Remove</button></div>
+      <div id="tvGroups" hidden></div>
+      <div id="tvGrid"></div>
+    </div>
+  </div>
+</section>
 
 <div id="library" hidden>
   <div class="lib-card">

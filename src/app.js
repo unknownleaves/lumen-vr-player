@@ -6,6 +6,7 @@ import { analyzeFrame, vote, toLuma, senseSize } from './vrsense.js';
 import { Queue } from './queue.js';
 import { parseSubs, cueAt, languageName } from './subs.js';
 import { parsePlaylist, isHlsPlaylist, groupsOf, looksLikeM3U, looksLikeList, isDashUrl, isStreamUrl, directListUrl, isVideoSitePage } from './m3u.js';
+import { createIptv } from './iptv.js';
 import { perspective, multiply, invert, rotX, rotY } from './math.js';
 
 const $ = (id) => document.getElementById(id);
@@ -250,7 +251,9 @@ async function openM3U(item) {
     return null;                                          // relative entry we can't resolve here
   }))).filter(Boolean);
   if (!items.length) { toast('No playable entries found in ' + item.name, 5000); return true; }
-  openChannels(items, item.name.replace(/\.(m3u8?|pls|xspf|asx|wax|wvx)$/i, ''));
+  const listName = item.name.replace(/\.(m3u8?|pls|xspf|asx|wax|wvx)$/i, '');
+  if (items.every((it) => isStreamUrl(it.url))) await iptv.addList({ name: listName, url: item.file || item.path || item.lib ? undefined : item.url, items }, { keep: !S.private });
+  else openChannels(items, listName);
   return true;
 }
 
@@ -362,9 +365,22 @@ for (const ev of ['play', 'seeking', 'emptied']) video.addEventListener(ev, hide
 /** Add items; play the first one now unless told otherwise. */
 function addAndPlay(items, { play = true, next = false } = {}) {
   if (!items.length) return;
+  // Several files picked at once: channel lists go to IPTV, the rest plays.
+  const isList = (it) => !it.url && looksLikeList(it.path || it.lib || it.name);
+  if (play && items.length > 1 && items.some(isList)) {
+    openLists(items.filter(isList)).then((left) => { const rest = items.filter((it) => !isList(it) || left.includes(it)); if (rest.length) { iptv.close(); addAndPlay(rest); } });
+    return;
+  }
   const at = queue.add(items, { after: next || (play && queue.index >= 0) });
   if (play) playIndex(at);
   else toast(items.length === 1 ? `Added “${items[0].name}” to the queue` : `Added ${items.length} videos to the queue`);
+}
+
+/** Opens channel lists one after another; returns the ones that turned out to be a single stream. */
+async function openLists(items) {
+  const left = [];
+  for (const it of items) if (!(await openM3U(it))) left.push(Object.assign(it, { hls: true }));
+  return left;
 }
 
 // Kept for the desktop bridge, file associations and tests: { name, path } or { name, url }
@@ -1381,8 +1397,9 @@ window.addEventListener('keydown', (e) => {
   if (e.target.matches('input[type=text], input[type=search], input[type=password], select') || e.ctrlKey || e.metaKey || e.altKey) return;
   const k = e.key;
   const handled = true;
+  if (iptv.isOpen() && $('help').hidden && $('pinDlg').hidden && $('streamDlg').hidden) { if (iptv.key(e)) e.preventDefault(); return; }
   const onHome = !document.body.classList.contains('loaded');
-  if (onHome && !['o', 'O', '?', ' ', 'Escape', 'k', 'K', 's', 'S'].includes(k)) return;
+  if (onHome && !['o', 'O', '?', ' ', 'Escape', 'k', 'K', 's', 'S', 'g', 'G'].includes(k)) return;
   switch (k) {
     case ' ': case 'k': case 'K': togglePlay(); break;
     case 'ArrowLeft': if (e.shiftKey && zoom > 1) panBy(60, 0); else seekBy(-5); break;
@@ -1402,6 +1419,7 @@ window.addEventListener('keydown', (e) => {
     case 'h': case 'H': $('shuffleBtn').click(); break;
     case 't': case 'T': $('repeatBtn').click(); break;
     case 'q': case 'Q': toggleQueue(); break;
+    case 'g': case 'G': iptv.open(); break;
     case 'Backspace': goHome(); break;
     case 'f': case 'F': toggleFullscreen(); break;
     case 'o': case 'O': openDialog(); break;
@@ -2424,12 +2442,50 @@ $('streamGo').onclick = async () => {
       const res = await fetchListText(item);
       if (!isHlsPlaylist(res.text)) {
         const items = parsePlaylist(res.text, res.base).filter((it) => isStreamUrl(it.url)).map((it) => ({ name: it.name, url: it.url, group: it.group }));
-        if (items.length) { openChannels(items, $('streamName').value.trim() || streamName(u).replace(/\.(m3u8?|pls|xspf|asx)$/i, '') || 'Channels'); return; }
+        if (items.length) { await iptv.addList({ name: item.name.replace(/\.(m3u8?|pls|xspf|asx)$/i, '') || 'Channels', url: u, items }, { keep: !S.private }); return; }
       }
     } catch { /* not a list: play it as a stream */ }
   }
   addAndPlay([item], { play: true });
 };
+// ---- IPTV section
+/** Kept on the server when it's new enough to have a place for it, otherwise on this device. */
+const TV = {
+  remote: false,
+  async list() {
+    this.remote = false;
+    if (server) {
+      try {
+        const r = await fetch(apiUrl('/api/iptv'), { cache: 'no-store' });
+        const l = r.ok ? await r.json() : null;
+        if (Array.isArray(l)) { this.remote = true; return l; }
+      } catch { /* an older server: keep it here */ }
+    }
+    const l = load('lumen.iptv', []);
+    return Array.isArray(l) ? l : [];
+  },
+  async saveAll(l) {
+    if (this.remote) return makeStore('/api/iptv', '', 'your channels').saveAll(l);
+    try { localStorage.setItem('lumen.iptv', JSON.stringify(l)); } catch { throw new Error('That list is too big to keep. Add it by its link instead of as a file.'); }
+  },
+};
+const iptv = createIptv({
+  $, esc, toast, storage: TV, links: () => LINKS.list(), playlists: () => PL.list(), groupsOf, looksLikeList, isStreamUrl, directListUrl, streamName,
+  async readList(item) {
+    // A video file or a stream without a list ending is a channel; anything that might be a list gets a look.
+    if (!/^https?:/i.test(item.url) || /\.(mp4|m4v|mkv|webm|mov|ts|m2ts|mpg|mpeg|flv|avi|wmv|mp3|aac|mpd)(\?|$)/i.test(item.url)) return { channel: true };
+    const res = await fetchListText(item);
+    if (isHlsPlaylist(res.text)) return { channel: true };
+    const items = parsePlaylist(res.text, res.base).filter((it) => isStreamUrl(it.url));
+    if (!items.length && !looksLikeList(item.url)) return { channel: true };
+    return { items };
+  },
+  play(items, i, name) { queue.replace(items, name); if (queue.shuffle) queue.setShuffle(false); $('library').hidden = true; playIndex(i); },
+  nowUrl: () => (document.body.classList.contains('loaded') && cur.item ? cur.item.url : ''),
+  pickFile: () => (host ? openDialog(false) : $('fileInput').click()),
+});
+$('tvHome').onclick = () => iptv.open();
+$('tvBtn').onclick = () => iptv.open();
 if (host && host.onShowStreamDialog) host.onShowStreamDialog(() => { if (!document.body.classList.contains('loaded')) renderHome(); openStreamDialog(); });
 $('libAddAll').onclick = () => addAndPlay(libVideos.map((x) => ({ ...x })), { play: false });
 $('library').onclick = (e) => { if (e.target.id === 'library') { $('library').hidden = true; addMode = false; } };
@@ -2591,7 +2647,7 @@ if (!upd) {
 }
 
 window.__lumenBack = () => {
-  for (const id of ['pinDlg', 'help', 'streamDlg', 'serverDlg', 'library', 'panel', 'queue', 'endCard']) {
+  for (const id of ['pinDlg', 'help', 'streamDlg', 'serverDlg', 'library', 'iptv', 'panel', 'queue', 'endCard']) {
     if (!$(id).hidden) {
       $(id).hidden = true; syncPlaylistButtons();
       if (id === 'endCard') goHome();
@@ -2619,6 +2675,7 @@ function openCmd(q = '') {
   document.body.classList.add('cmd-open');
   $('cmdInput').value = q;
   renderCmd();
+  iptv.refresh().then(() => { if (!$('cmd').hidden && $('cmdInput').value) renderCmd(); });
   $('cmdInput').focus();                              // at once, so the very next keystroke lands in the search box
   $('cmdInput').setSelectionRange(q.length, q.length);
   wake();
@@ -2659,6 +2716,7 @@ function cmdCatalog(q) {
   for (const u of UPS) add('Quality', 'Upscaling: ' + u.label, sel(S.upscale === u.v) || u.sub, '', () => setUpscale(u.v));
   for (const b of BOOST_UI) add('Quality', 'Quality boost: ' + b.label, sel(S.boost === b.v) || b.sub || '', '', () => setBoost(b.v));
   add('Open', 'Open videos', server ? 'from the server library' : '', 'O', () => openDialog(false), { top: !playing });
+  add('Open', 'IPTV channels', '', 'G', () => iptv.open(), { top: true });
   add('Open', 'Open a stream link or channel list', 'saved links too', '', openStreamDialog, { top: !playing });
   if (server) add('Open', 'Browse the server library', '', '', () => openLibrary(), { top: !playing });
   add('Open', 'Playlists', '', '', () => { toggleQueue(true); showQueueTab('lists'); }, { top: !playing });
@@ -2674,6 +2732,7 @@ function cmdCatalog(q) {
     const p = pos[itemKey(r)];
     add('Recently played', r.name, `${orbitKind(r).label} · ${p ? 'at ' + fmt(p) : ago(r.at)}`, '', () => openRecent(r), { top: !playing && L.filter((x) => x.group === 'Recently played').length < 3 });
   }
+  if (q.trim().length > 1) for (const c of iptv.search(q)) add('Channels', c.name, c.group || 'live', '', c.run);
   if (server && q.trim()) add('Library', `Search the library for “${q.trim()}”`, '', 'Enter', async () => {
     await openLibrary();
     $('libSearch').value = q.trim();

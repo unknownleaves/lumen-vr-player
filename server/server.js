@@ -32,7 +32,7 @@ const VERSION = require('../package.json').version;
 const VIDEO_EXT = new Set(['.mp4', '.m4v', '.mov', '.webm', '.mkv', '.ogv', '.avi', '.wmv', '.flv', '.ts', '.m2ts', '.mts',
   '.mpg', '.mpeg', '.vob', '.3gp', '.divx', '.asf', '.f4v', '.rm', '.rmvb', '.m3u', '.m3u8', '.pls', '.xspf', '.asx', '.wax', '.wvx']);
 const PLAYLISTS_FILE = () => path.join(CONFIG_DIR, 'playlists.json');
-const STORE_FILES = { '/api/playlists': 'playlists.json', '/api/links': 'links.json' };   // shared between all devices
+const STORE_FILES = { '/api/playlists': 'playlists.json', '/api/links': 'links.json', '/api/iptv': 'iptv.json' };   // shared between all devices
 const encPath = (rel) => rel.split('/').map(encodeURIComponent).join('/');
 
 function readBody(req, limit = 2e6) {
@@ -240,7 +240,7 @@ async function handle(req, res) {
     if (STORE_FILES[p]) {
       const file = path.join(CONFIG_DIR, STORE_FILES[p]);
       if (req.method === 'PUT' || req.method === 'POST') {
-        const body = JSON.parse(await readBody(req));
+        const body = JSON.parse(await readBody(req, 16e6));
         if (!Array.isArray(body)) return json(res, 400, { error: 'Expected an array' });
         fs.mkdirSync(CONFIG_DIR, { recursive: true });
         const tmp = file + '.tmp';

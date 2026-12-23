@@ -99,9 +99,10 @@ function caps() {
 
 // Playback health: catches files that "play" without a picture, conversions that can't keep up,
 // and upscaling that is too heavy for the GPU — and fixes them automatically.
-const health = { frames: 0, waits: [], lastDropped: 0, lastTotal: 0, badSeconds: 0, stepped: false, maxWidth: 0 };
+const health = { shown: 0, away: 0, relief: false, frames: 0, waits: [], lastDropped: 0, lastTotal: 0, badSeconds: 0, stepped: false, maxWidth: 0 };
 function resetHealth() {
-  Object.assign(health, { frames: 0, waits: [], badSeconds: 0, stepped: false });
+  Object.assign(health, { frames: 0, shown: 0, away: 0, waits: [], badSeconds: 0, stepped: false });
+  setRelief(false);
   const q = video.getVideoPlaybackQuality ? video.getVideoPlaybackQuality() : null;
   health.lastDropped = q ? q.droppedVideoFrames : 0;
   health.lastTotal = q ? q.totalVideoFrames : 0;
@@ -120,14 +121,36 @@ function checkHealth() {
   if (q) {
     const dd = q.droppedVideoFrames - health.lastDropped, dt = q.totalVideoFrames - health.lastTotal;
     health.lastDropped = q.droppedVideoFrames; health.lastTotal = q.totalVideoFrames;
-    health.badSeconds = dt >= 10 && dd / dt > 0.15 ? health.badSeconds + 1 : 0;
+    // The browser only counts pictures it failed to decode. Pictures that were ready but never drawn, because the
+    // graphics card was busy, show up as the gap between what the video delivered and what we were given to draw.
+    const shown = health.frames - health.shown;
+    health.shown = health.frames;
+    const lagging = dt >= 10 && (dd / dt > 0.15 || ('requestVideoFrameCallback' in video && shown < Math.min(dt, screenRate.best * 0.92) * 0.75));
+    if (!document.hasFocus()) {
+      // Another program is in front and needs the graphics card too: play the plain picture until you're back.
+      health.badSeconds = 0;
+      health.away = lagging ? health.away + 1 : 0;
+      if (health.away >= 2 && S.upscale !== 'off') setRelief(true);
+      return;
+    }
+    health.badSeconds = lagging ? health.badSeconds + 1 : 0;
     if (health.badSeconds >= 4 && !health.stepped) {
       health.stepped = true; health.badSeconds = 0;
       if (S.upscale === 'ai') { setUpscale('gpu'); toast('AI upscaling was too slow for live playback — switched to GPU upscaling', 4500); }
-      else if (S.upscale === 'gpu') { S.upscale = 'off'; dirty = true; syncUI(); toast('Upscaling paused for this video: your graphics card couldn’t keep up (turn it back on with U)', 5000); }
+      else if (S.upscale === 'gpu') { setRelief(true); toast('Your graphics card couldn’t keep up, so this video plays at its original quality. Your setting comes back with the next one.', 5500); }
     }
   }
 }
+/** Leave out the picture improvements for now, without touching the settings. */
+function setRelief(on) {
+  if (health.relief === on) return;
+  health.relief = on; dirty = true;
+  updateUpLabel();
+}
+window.addEventListener('focus', () => { health.away = 0; health.badSeconds = 0; setRelief(health.stepped && S.upscale === 'gpu'); });
+// How often this screen refreshes, from the fastest second seen: a 30 Hz TV can't show 60 pictures, and that isn't lag.
+const screenRate = { n: 0, best: 24 };
+setInterval(() => { screenRate.best = Math.min(60, Math.max(screenRate.best, screenRate.n)); screenRate.n = 0; }, 1000);
 setInterval(checkHealth, 1000);
 
 // 3. A conversion that keeps buffering → restart it at a lower resolution
@@ -524,21 +547,23 @@ function processFrame(inXR) {
     if (renderer.uploadVideo(video)) { dirty = true; stats.frames++; }
     newFrame = false;
   }
-  const scale = S.upscale === 'off' ? 1
+  const plain = S.upscale === 'off' || (health.relief && !inXR);
+  const scale = plain ? 1
     : S.scale === 'auto' ? autoScale(inXR)
     : String(S.scale)[0] === 'h' ? targetScale(String(S.scale))
     : +S.scale;
   if (scale !== lastScale) { lastScale = scale; dirty = true; updateUpBadge(); }
-  if (!dirty) return;
+  if (!dirty) return false;
   dirty = false;
   renderer.process({
-    useAI: S.upscale === 'ai' && aiValid,
-    enhance: S.upscale !== 'off',
+    useAI: S.upscale === 'ai' && aiValid && !health.relief,
+    enhance: !plain,
     scale,
     // The boost already restores detail, so the final sharpen is halved to avoid over-sharpening.
     sharpness: BOOSTS[S.boost] ? S.sharpness * 0.5 : S.sharpness,
-    boost: BOOSTS[S.boost] || null,
+    boost: health.relief && !inXR ? null : BOOSTS[S.boost] || null,
   });
+  return true;
 }
 
 // 2D zoom & pan. (zu, zv) = the point of the video (0..1, v measured from the bottom) shown at the
@@ -672,13 +697,14 @@ function resize() {
   if (canvas.width !== w || canvas.height !== h) { canvas.width = w; canvas.height = h; dirty = true; }
 }
 
-function drawDesktop() {
+let drawnKey = '';
+function drawDesktop(fresh) {
   const cw = canvas.width, ch = canvas.height;
   const P = perspective(S.fov * Math.PI / 180, cw / ch);
   const R = gyroMatrix();
   const V = R ? invert(multiply(rotY(yaw), R)) : multiply(rotX(-pitch), rotY(-yaw));
   const view = viewParams(false);
-  renderer.draw({
+  const shot = {
     ...view,
     viewport: [0, 0, cw, ch],
     eye: 0,
@@ -686,7 +712,12 @@ function drawDesktop() {
     invVP: invert(multiply(P, V)),
     flatRect: flatRect(),
     split: compare && S.upscale !== 'off' ? Math.round(cw * splitPos) : null,
-  });
+  };
+  // The same picture, seen the same way, is already on the screen: leave the graphics card to others.
+  const key = JSON.stringify(shot, (_k, v) => (ArrayBuffer.isView(v) ? Array.from(v) : v));
+  if (!fresh && key === drawnKey) return;
+  drawnKey = key;
+  renderer.draw(shot);
 }
 
 let loopAt = 0;
@@ -708,11 +739,13 @@ new MutationObserver(syncDeck).observe(document.body, { attributes: true, attrib
 
 function loop(now) {
   requestAnimationFrame(loop);
+  screenRate.n++;
   if (xr.active) return;          // the headset drives its own frame loop
+  if (!document.body.classList.contains('loaded')) return;   // the start screen covers the player
   easeDeck(now);
   resize();
-  processFrame(false);
-  drawDesktop();
+  const fresh = processFrame(false);
+  drawDesktop(fresh);
   updateTimeline();
   drawSubs();
   if (now - stats.t0 > 1000) {
@@ -1058,6 +1091,7 @@ function setBoost(v) {
 }
 
 async function setUpscale(v) {
+  health.stepped = false; health.badSeconds = 0; setRelief(false);      // chosen by hand: try it again
   S.upscale = v; persist(); dirty = true;
   syncUI();
   if (v === 'ai') {
@@ -1099,8 +1133,8 @@ function syncUI() {
 function updateUpLabel() {
   const vh = video.videoHeight, eyeH = F.stereo === 'tb' ? vh / 2 : vh;
   const out = vh ? Math.round(eyeH * (S.upscale === 'ai' && aiValid ? ai.scale : lastScale || 1)) : 0;
-  $('upLabel').textContent = S.upscale === 'off' ? 'Original' : (S.upscale === 'ai' ? 'AI' : '') + (out ? `${S.upscale === 'ai' ? ' ' : ''}${out}p` : S.upscale === 'ai' ? '' : 'Sharp');
-  $('upBtn').title = `Picture quality (U): ${S.upscale === 'off' ? 'original' : vh ? `${eyeH}p improved to ${out}p` : 'improved'}`;
+  $('upLabel').textContent = S.upscale === 'off' || health.relief ? 'Original' : (S.upscale === 'ai' ? 'AI' : '') + (out ? `${S.upscale === 'ai' ? ' ' : ''}${out}p` : S.upscale === 'ai' ? '' : 'Sharp');
+  $('upBtn').title = `Picture quality (U): ${S.upscale === 'off' || health.relief ? 'original' : vh ? `${eyeH}p improved to ${out}p` : 'improved'}`;
 }
 function updateUpBadge() {
   updateUpLabel();
@@ -1836,7 +1870,8 @@ async function startScenes(token) {
       const mid = (s.start + s.end) / 2, off = Math.abs(times[i] - mid);
       if (s.off === undefined || off < s.off) { s.off = off; paintScene(k, b, live); }
     });
-    if (video.paused) await sleep(30);
+    // Another program is in front: let it have the processor and carry on when you're back.
+    while (host && !document.hasFocus() && live()) await sleep(500);
   }
   const ok = times.map((t, i) => i).filter((i) => blobs[i] && sigs[i]);
   if (ok.length < 6) return;

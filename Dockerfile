@@ -17,6 +17,6 @@ HEALTHCHECK --interval=30s --timeout=5s --start-period=10s CMD wget -qO- http://
 LABEL org.opencontainers.image.title="Lumen VR Player" \
       org.opencontainers.image.description="VR / 3D / 360° video player with GPU and AI upscaling, served from your NAS" \
       org.opencontainers.image.source="https://github.com/unknownleaves/lumen-vr-player" \
-      org.opencontainers.image.licenses="MIT"
+      org.opencontainers.image.licenses="LicenseRef-Proprietary"
 ENTRYPOINT ["/sbin/tini", "--"]
 CMD ["node", "server/server.js"]

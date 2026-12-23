@@ -2,6 +2,8 @@
 
 # Lumen VR Player
 
+> **Lumen VR Player is not open source. All rights reserved.** You need the owner's written permission before you use, share or sell it. To ask, [open an issue](https://github.com/unknownleaves/lumen-vr-player/issues). See [LICENSE](LICENSE).
+
 <p align="center"><img src="docs/screenshot-360.png" width="720" alt="Looking around a 360° video"></p>
 
 A desktop video player for **Windows, macOS, Linux and Debian/Ubuntu** that plays normal, 3D and VR video and improves picture quality with **real-time GPU upscaling** or **AI super-resolution**.
@@ -277,4 +279,8 @@ Conversion uses the graphics card's video encoder when there is one (NVIDIA NVEN
 * There is no export / "render upscaled video to file" yet. A natural next step would be to drive the same pipeline frame by frame into an encoder.
 * Not supported: YouTube EAC cubemaps, Apple MV-HEVC spatial video, and subtitles.
 
-License: MIT. The upscaling shaders implement the algorithm of AMD FidelityFX Super Resolution 1.0 (MIT).
+## Licence
+
+Copyright © 2026 unknownleaves. All rights reserved. Lumen VR Player is proprietary software. Using, copying, changing, sharing or selling it needs the owner's written permission, and unauthorised use may lead to legal action: see [LICENSE](LICENSE). Third-party components keep their own licences.
+
+The upscaling shaders implement the algorithm of AMD FidelityFX Super Resolution 1.0 (MIT).

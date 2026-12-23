@@ -1,21 +1,64 @@
-MIT License
+LUMEN VR PLAYER LICENCE
+Copyright (c) 2026 unknownleaves. All rights reserved.
 
-Copyright (c) 2026 Lumen VR Player contributors
+Lumen VR Player, including its source code, compiled apps, design, artwork, icon and
+documentation ("the Software"), belongs to unknownleaves ("the Owner").
+The Software is proprietary. It is not open source.
 
-Permission is hereby granted, free of charge, to any person obtaining a copy
-of this software and associated documentation files (the "Software"), to deal
-in the Software without restriction, including without limitation the rights
-to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
-copies of the Software, and to permit persons to whom the Software is
-furnished to do so, subject to the following conditions:
+1. PERMISSION IS REQUIRED
+   You may not use the Software unless the Owner has given you permission in
+   writing first. Being able to see, download or install the Software is not
+   permission to use it.
 
-The above copyright notice and this permission notice shall be included in all
-copies or substantial portions of the Software.
+2. WHAT NEEDS PERMISSION
+   Without the Owner's written permission you may not:
+   a. install, run or otherwise use the Software;
+   b. copy, publish, share, host or distribute it, in whole or in part;
+   c. change it, translate it or make anything based on it;
+   d. sell, rent, lend or sublicense it, or offer it as a service;
+   e. remove or change this licence or any copyright notice.
 
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
-FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
-AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
-LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
-OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
-SOFTWARE.
+3. ONLY THE OWNER SELLS AND DISTRIBUTES
+   The Owner alone sells and distributes the Software. Nobody else may do
+   either, for money or for free, unless the Owner has agreed in writing.
+
+4. HOW PERMISSION WORKS
+   Permission covers only the person and the purpose the Owner names. It can't
+   be passed on to anyone else. If the Owner offers you the Software on
+   separate terms, such as a purchase, a trial or a website open to the
+   public, those terms are your permission, and only as far as they go.
+   Unless the Owner says otherwise in writing, the Owner may withdraw
+   permission at any time, and you must then stop using the Software and
+   delete your copies.
+
+5. ASKING FOR PERMISSION
+   Open an issue at
+   https://github.com/unknownleaves/lumen-vr-player/issues
+   saying who you are and what you want to use Lumen VR Player for.
+   No reply means no permission.
+
+6. UNAUTHORISED USE
+   Using, copying, distributing or selling the Software without permission
+   infringes the Owner's rights. When the Owner learns of it, the Owner may
+   take legal action and seek every remedy the law allows, including court
+   orders, damages, the profits made, legal costs and removal of the copies
+   from any site or store.
+
+7. YOUR OWN WORK
+   Files and other work you make with the Software while you have permission
+   are yours. The Owner claims no rights over them.
+
+8. GITHUB
+   GitHub's Terms of Service let GitHub users view a public repository and
+   fork it within GitHub. This licence grants nothing beyond that.
+
+9. OTHER PEOPLE'S WORK
+   Any third-party software, fonts, models, data, names or other material in
+   or used by the Software belongs to its own owners and stays under its own
+   licence. The Owner does not claim it, and nothing here limits your rights
+   under those licences.
+
+10. NO WARRANTY
+   The Software is provided "as is", without warranty of any kind, express or
+   implied. As far as the law allows, the Owner is not liable for any claim,
+   loss or damage arising from the Software or its use.

@@ -374,11 +374,11 @@ public class MainActivity extends Activity {
         public boolean onShowFileChooser(WebView view, ValueCallback<Uri[]> callback, FileChooserParams params) {
             if (fileCallback != null) fileCallback.onReceiveValue(null);
             fileCallback = callback;
-            boolean wantsModel = false;
-            for (String t : params.getAcceptTypes()) if (t != null && t.contains(".onnx")) wantsModel = true;
+            boolean anyType = false;   // AI models and subtitle files have no media type Android knows
+            for (String t : params.getAcceptTypes()) if (t != null && (t.contains(".onnx") || t.contains(".srt"))) anyType = true;
             Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT);
             i.addCategory(Intent.CATEGORY_OPENABLE);
-            i.setType(wantsModel ? "*/*" : "video/*");
+            i.setType(anyType ? "*/*" : "video/*");
             if (params.getMode() == FileChooserParams.MODE_OPEN_MULTIPLE) i.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true);
             try {
                 startActivityForResult(i, PICK_FILES);

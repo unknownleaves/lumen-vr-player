@@ -54,6 +54,11 @@ const ISOLATION = {
   'Access-Control-Expose-Headers': 'Content-Range, Accept-Ranges, Content-Length, Content-Type',
 };
 
+function audioChoice(q, caps) {
+  if (/^\d+$/.test(q.get('audio') || '')) caps.audio = +q.get('audio');
+  else if (/^[a-z]{2,3}$/.test(q.get('alang') || '')) caps.audioLang = q.get('alang');
+}
+
 function authorized(req) {
   if (!PASSWORD) return true;
   const h = req.headers.authorization || '';
@@ -147,7 +152,7 @@ async function handle(req, res) {
       return res.end();
     }
     if (p === '/api/info') {
-      return json(res, 200, { server: true, version: VERSION, https: HTTPS_PORT || null, http: HTTP_PORT || null, ffmpeg: !!media.findFfmpeg() });
+      return json(res, 200, { server: true, version: VERSION, https: HTTPS_PORT || null, http: HTTP_PORT || null, ffmpeg: !!(await media.locateFfmpeg()) });
     }
     if (p === '/api/library') {
       const r = url.searchParams.get('q') ? { path: '/', folders: [], videos: await search(url.searchParams.get('q')) } : await listFolder(url.searchParams.get('path') || '/');
@@ -159,11 +164,12 @@ async function handle(req, res) {
       if (!media.isUrl(src)) return json(res, 400, { error: 'Not a stream link' });
       const caps = { hevc: url.searchParams.get('hevc') === '1', av1: url.searchParams.get('av1') !== '0' };
       if (url.searchParams.get('force') === 'transcode') caps.force = 'transcode';
+      audioChoice(url.searchParams, caps);
       const d = await media.describe(src, caps);
       if (!d.ffmpeg) return json(res, 500, { error: 'FFmpeg is not available on the server' });
       if (!d.videoCodec && !d.audioCodec) return json(res, 502, { error: 'Could not open that stream (check the link, or whether it is online)' });
-      const q = new URLSearchParams({ u: src, mode: d.mode === 'transcode' ? 'transcode' : 'remux', copyAudio: d.copyAudio ? '1' : '0', codec: d.videoCodec, acodec: d.audioCodec });
-      const fb = new URLSearchParams({ u: src, mode: 'transcode', copyAudio: d.copyAudio ? '1' : '0', acodec: d.audioCodec });
+      const q = new URLSearchParams({ u: src, mode: d.mode === 'transcode' ? 'transcode' : 'remux', copyAudio: d.copyAudio ? '1' : '0', codec: d.videoCodec, acodec: d.audioCodec, audio: String(d.audio) });
+      const fb = new URLSearchParams({ u: src, mode: 'transcode', copyAudio: d.copyAudio ? '1' : '0', acodec: d.audioCodec, audio: String(d.audio) });
       return json(res, 200, { ...d, url: '/stream-url?' + q, fallbackUrl: '/stream-url?' + fb, streamed: true });
     }
     if (p === '/stream-url') {
@@ -172,8 +178,9 @@ async function handle(req, res) {
       if (!media.isUrl(src)) return json(res, 400, { error: 'Not a stream link' });
       let child;
       try {
-        child = media.stream(src, { mode: q.get('mode') === 'transcode' ? 'transcode' : 'remux', copyAudio: q.get('copyAudio') === '1', start: Math.max(0, +q.get('start') || 0), codec: q.get('codec') || '', audioCodec: q.get('acodec') || '', maxWidth: Math.max(0, Math.min(7680, +q.get('maxWidth') || 0)) });
+        child = await media.openStream(src, { mode: q.get('mode') === 'transcode' ? 'transcode' : 'remux', copyAudio: q.get('copyAudio') === '1', start: Math.max(0, +q.get('start') || 0), codec: q.get('codec') || '', audioCodec: q.get('acodec') || '', audio: +q.get('audio') || 0, maxWidth: Math.max(0, Math.min(7680, +q.get('maxWidth') || 0)) });
       } catch (e) { return json(res, 500, { error: e.message }); }
+      if (res.destroyed) { child.kill('SIGKILL'); return; }   // the viewer left meanwhile
       res.writeHead(200, { 'Content-Type': 'video/mp4', 'Cache-Control': 'no-store', ...ISOLATION });
       child.stdout.pipe(res);
       const stop = () => child.kill('SIGKILL');
@@ -191,11 +198,28 @@ async function handle(req, res) {
       if (!f || !fs.existsSync(f)) return json(res, 404, { error: 'File not found' });
       const caps = { hevc: url.searchParams.get('hevc') === '1', av1: url.searchParams.get('av1') !== '0' };
       if (url.searchParams.get('force') === 'transcode') caps.force = 'transcode';
+      audioChoice(url.searchParams, caps);
       const d = await media.describe(f, caps);
       const direct = '/media' + encPath(rel);
-      const streamUrl = '/stream' + encPath(rel) + `?mode=${d.mode}&copyAudio=${d.copyAudio ? 1 : 0}&codec=${encodeURIComponent(d.videoCodec)}&acodec=${encodeURIComponent(d.audioCodec)}`;
-      return json(res, 200, { ...d, name: path.basename(f), lib: rel, url: d.mode === 'direct' ? direct : streamUrl, streamed: d.mode !== 'direct',
-        fallbackUrl: '/stream' + encPath(rel) + `?mode=transcode&copyAudio=${d.copyAudio ? 1 : 0}` });
+      const streamUrl = '/stream' + encPath(rel) + `?mode=${d.mode}&copyAudio=${d.copyAudio ? 1 : 0}&codec=${encodeURIComponent(d.videoCodec)}&acodec=${encodeURIComponent(d.audioCodec)}&audio=${d.audio}`;
+      return json(res, 200, { ...d, sidecars: await media.sidecars(f), name: path.basename(f), lib: rel, url: d.mode === 'direct' ? direct : streamUrl, streamed: d.mode !== 'direct',
+        fallbackUrl: '/stream' + encPath(rel) + `?mode=transcode&copyAudio=${d.copyAudio ? 1 : 0}&acodec=${encodeURIComponent(d.audioCodec)}&audio=${d.audio}` });
+    }
+    if (p === '/api/subtitles') {
+      const f = safeJoin(MEDIA_DIR, encPath(url.searchParams.get('path') || ''));
+      if (!f || !fs.existsSync(f)) return json(res, 404, { error: 'File not found' });
+      const side = url.searchParams.get('file');
+      try {
+        return json(res, 200, { text: side ? await media.readSidecar(f, side) : await media.extractSubs(f, +url.searchParams.get('index') || 0) });
+      } catch (e) { return json(res, 502, { error: e.message }); }
+    }
+    if (p.startsWith('/thumb/')) {
+      const f = safeJoin(MEDIA_DIR, url.pathname.slice('/thumb'.length));
+      if (!f || !VIDEO_EXT.has(path.extname(f).toLowerCase()) || !fs.existsSync(f)) return json(res, 404, { error: 'File not found' });
+      const pic = await media.thumbnail(f, parseFloat(url.searchParams.get('t') ?? '-1'), +url.searchParams.get('w') || 320);
+      if (!pic) return json(res, 404, { error: 'No picture' });
+      res.writeHead(200, { 'Content-Type': 'image/jpeg', 'Content-Length': pic.length, 'Cache-Control': 'no-store', ...ISOLATION });
+      return res.end(pic);
     }
     if (p.startsWith('/stream/')) {
       const f = safeJoin(MEDIA_DIR, url.pathname.slice('/stream'.length));
@@ -203,8 +227,9 @@ async function handle(req, res) {
       const q = url.searchParams;
       let child;
       try {
-        child = media.stream(f, { mode: q.get('mode') === 'transcode' ? 'transcode' : 'remux', copyAudio: q.get('copyAudio') === '1', start: Math.max(0, +q.get('start') || 0), codec: q.get('codec') || '', audioCodec: q.get('acodec') || '', maxWidth: Math.max(0, Math.min(7680, +q.get('maxWidth') || 0)) });
+        child = await media.openStream(f, { mode: q.get('mode') === 'transcode' ? 'transcode' : 'remux', copyAudio: q.get('copyAudio') === '1', start: Math.max(0, +q.get('start') || 0), codec: q.get('codec') || '', audioCodec: q.get('acodec') || '', audio: +q.get('audio') || 0, maxWidth: Math.max(0, Math.min(7680, +q.get('maxWidth') || 0)) });
       } catch (e) { return json(res, 500, { error: e.message }); }
+      if (res.destroyed) { child.kill('SIGKILL'); return; }   // the viewer left meanwhile
       res.writeHead(200, { 'Content-Type': 'video/mp4', 'Cache-Control': 'no-store', ...ISOLATION });
       child.stdout.pipe(res);
       const stop = () => child.kill('SIGKILL');
@@ -268,7 +293,7 @@ if (require.main === module) {
   console.log(`  media:  ${MEDIA_DIR}${fs.existsSync(MEDIA_DIR) ? '' : '  (missing! mount your videos here)'}`);
   console.log(`  models: ${MODELS_DIR}`);
   if (PASSWORD) console.log('  password protection: on (user "lumen")');
-  console.log(`  ffmpeg: ${media.findFfmpeg() || 'not found — only browser-native formats will play'}`);
+  media.locateFfmpeg().then((ff) => { console.log(`  ffmpeg: ${ff || 'not found — only browser-native formats will play'}`); if (ff) media.chooseEncoder(); });
   if (HTTP_PORT) http.createServer(handle).listen(HTTP_PORT, () => console.log(`  http://<server-ip>:${HTTP_PORT}`));
   if (HTTPS_PORT) {
     try {

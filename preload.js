@@ -4,7 +4,12 @@ const { contextBridge, ipcRenderer, webUtils } = require('electron');
 contextBridge.exposeInMainWorld('lumen', {
   isDesktop: true,
   platform: process.platform,
-  openVideoDialog: () => ipcRenderer.invoke('open-video-dialog'),
+  openVideoDialog: (isPrivate) => ipcRenderer.invoke('open-video-dialog', !!isPrivate),
+  subtitles: (p, which) => ipcRenderer.invoke('subtitles', p, which),
+  thumbnail: (p, t, w) => ipcRenderer.invoke('thumbnail', p, t, w),
+  pageReady: (info) => ipcRenderer.send('page-ready', info),
+  rendererFailed: (msg) => ipcRenderer.send('renderer-failed', msg),
+  isSafeMode: () => ipcRenderer.invoke('is-safe-mode'),
   openModelDialog: () => ipcRenderer.invoke('open-model-dialog'),
   listModels: () => ipcRenderer.invoke('list-models'),
   openModelsFolder: () => ipcRenderer.invoke('open-models-folder'),

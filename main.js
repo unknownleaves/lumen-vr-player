@@ -5,6 +5,7 @@ const fs = require('fs');
 const { fileResponse, safeJoin } = require('./lib/serve');
 const { setupUpdater } = require('./lib/updater');
 const media = require('./lib/media');
+const { createStartup } = require('./lib/startup');
 const { Readable } = require('stream');
 
 const APP_ROOT = __dirname;
@@ -36,6 +37,22 @@ if (process.platform === 'linux') {
 app.commandLine.appendSwitch('enable-features', features.join(','));
 app.commandLine.appendSwitch('force_high_performance_gpu');
 
+// Only the copy that owns the window counts starts and writes the log.
+const firstInstance = app.requestSingleInstanceLock();
+const startup = createStartup(app.getPath('userData'), app.getVersion());
+let safeMode = false;
+if (firstInstance) {
+  safeMode = startup.begin() || process.argv.includes('--safe-mode');
+  if (safeMode) {
+    // The graphics driver kept the last starts from finishing: draw on the CPU so the app opens anyway.
+    app.disableHardwareAcceleration();
+    app.commandLine.appendSwitch('enable-unsafe-swiftshader');
+  }
+}
+process.on('uncaughtException', (e) => startup.log('error in main process:', e));
+process.on('unhandledRejection', (e) => startup.log('unhandled rejection:', e instanceof Error ? e : String(e)));
+app.on('child-process-gone', (_e, d) => { if (d.reason !== 'clean-exit') startup.log('process gone:', d.type, d.reason, 'code', d.exitCode); });
+
 protocol.registerSchemesAsPrivileged([
   { scheme: 'app', privileges: { standard: true, secure: true, supportFetchAPI: true, stream: true, corsEnabled: true } },
 ]);
@@ -46,6 +63,7 @@ const allowedUrls = new Set();   // network streams the user opened (served thro
 let mainWindow = null;
 let pendingOpen = [];
 let updater = null;
+let quitting = false;
 
 function modelDirs() {
   const user = path.join(app.getPath('userData'), 'models');
@@ -66,13 +84,22 @@ function isVideoPath(p) {
 function sendOpen(p) {
   allowedFiles.add(path.resolve(p));
   const payload = { name: path.basename(p), path: path.resolve(p) };
-  if (mainWindow && mainWindow.webContents && !mainWindow.webContents.isLoading()) {
+  if (hasWindow() && !mainWindow.webContents.isLoading()) {
     mainWindow.webContents.send('open-file', payload);
-    if (mainWindow.isMinimized()) mainWindow.restore();
-    mainWindow.focus();
+    revealWindow();
   } else {
     pendingOpen.push(payload);
   }
+}
+
+const hasWindow = () => !!mainWindow && !mainWindow.isDestroyed();
+
+/** Bring the player to the front whatever state it is in: minimised, hidden, behind other windows or closed. */
+function revealWindow() {
+  if (!hasWindow()) { if (app.isReady()) createWindow(); return; }
+  if (mainWindow.isMinimized()) mainWindow.restore();
+  if (!mainWindow.isVisible()) mainWindow.show();
+  mainWindow.focus();
 }
 
 function handleProtocol() {
@@ -97,7 +124,7 @@ function handleProtocol() {
       if (!allowedUrls.has(src)) return new Response('Forbidden', { status: 403 });
       let child;
       try {
-        child = media.stream(src, { mode: q.get('mode') === 'transcode' ? 'transcode' : 'remux', copyAudio: q.get('copyAudio') === '1', start: Math.max(0, +q.get('start') || 0), codec: q.get('codec') || '', audioCodec: q.get('acodec') || '', maxWidth: Math.max(0, Math.min(7680, +q.get('maxWidth') || 0)) });
+        child = await media.openStream(src, { mode: q.get('mode') === 'transcode' ? 'transcode' : 'remux', copyAudio: q.get('copyAudio') === '1', start: Math.max(0, +q.get('start') || 0), codec: q.get('codec') || '', audioCodec: q.get('acodec') || '', audio: +q.get('audio') || 0, maxWidth: Math.max(0, Math.min(7680, +q.get('maxWidth') || 0)) });
       } catch (e) {
         return new Response(e.message, { status: 500 });
       }
@@ -112,7 +139,7 @@ function handleProtocol() {
       const q = url.searchParams;
       let child;
       try {
-        child = media.stream(p, { mode: q.get('mode') === 'transcode' ? 'transcode' : 'remux', copyAudio: q.get('copyAudio') === '1', start: Math.max(0, +q.get('start') || 0), codec: q.get('codec') || '', audioCodec: q.get('acodec') || '', maxWidth: Math.max(0, Math.min(7680, +q.get('maxWidth') || 0)) });
+        child = await media.openStream(p, { mode: q.get('mode') === 'transcode' ? 'transcode' : 'remux', copyAudio: q.get('copyAudio') === '1', start: Math.max(0, +q.get('start') || 0), codec: q.get('codec') || '', audioCodec: q.get('acodec') || '', audio: +q.get('audio') || 0, maxWidth: Math.max(0, Math.min(7680, +q.get('maxWidth') || 0)) });
       } catch (e) {
         return new Response(e.message, { status: 500 });
       }
@@ -142,7 +169,21 @@ function createWindow() {
       backgroundThrottling: false,
     },
   });
-  mainWindow.loadURL('app://bundle/src/index.html');
+  const PAGE = 'app://bundle/src/index.html';
+  const wc = mainWindow.webContents;
+  let reloads = 0;
+  mainWindow.loadURL(PAGE).catch(() => {});   // failures are handled below
+  // A page that crashed or didn't load would leave an empty window: load it again (at most three times).
+  const again = (why) => {
+    startup.log(why);
+    if (!hasWindow() || quitting || reloads >= 3) return;
+    reloads++;
+    setTimeout(() => { if (hasWindow()) mainWindow.loadURL(PAGE).catch(() => {}); }, 500 * reloads);
+  };
+  wc.on('render-process-gone', (_e, d) => { if (d.reason !== 'clean-exit') again(`page process gone: ${d.reason} code ${d.exitCode}`); });
+  wc.on('did-fail-load', (_e, code, desc, _url, isMain) => { if (isMain && code !== -3) again(`page did not load: ${code} ${desc}`); });
+  mainWindow.on('unresponsive', () => startup.log('window not responding'));
+  mainWindow.on('closed', () => { mainWindow = null; });
   mainWindow.webContents.on('did-finish-load', () => {
     for (const p of pendingOpen) mainWindow.webContents.send('open-file', p);
     pendingOpen = [];
@@ -169,6 +210,7 @@ function buildMenu() {
         { label: 'Open Videos…', accelerator: 'CmdOrCtrl+O', click: () => openVideoDialog().then((list) => list.forEach((r, i) => mainWindow.webContents.send('open-file', { ...r, enqueue: i > 0 }))) },
         { label: 'Open Stream / M3U Link…', accelerator: 'CmdOrCtrl+Shift+O', click: () => mainWindow.webContents.send('show-stream-dialog') },
         { label: 'Open AI Models Folder', click: () => shell.openPath(modelDirs()[0]) },
+        { label: 'Show Log File', click: () => shell.showItemInFolder(startup.logFile) },
         { label: 'Check for Updates…', click: () => { mainWindow.webContents.send('show-updates'); if (updater) updater.check(); } },
         { type: 'separator' },
         isMac ? { role: 'close' } : { role: 'quit' },
@@ -180,10 +222,11 @@ function buildMenu() {
   Menu.setApplicationMenu(Menu.buildFromTemplate(template));
 }
 
-async function openVideoDialog() {
+async function openVideoDialog(isPrivate = false) {
   const res = await dialog.showOpenDialog(mainWindow, {
     title: 'Open videos',
-    properties: ['openFile', 'multiSelections'],
+    // dontAddToRecent: private mode also keeps the video out of Windows' own recent files.
+    properties: ['openFile', 'multiSelections', ...(isPrivate ? ['dontAddToRecent'] : [])],
     filters: [{ name: 'Videos & playlists', extensions: VIDEO_EXT }, { name: 'All files', extensions: ['*'] }],
   });
   if (res.canceled) return [];
@@ -197,7 +240,7 @@ async function prepare(p, caps) {
     if (!d.ffmpeg) return { error: 'Streams need FFmpeg, which was not found' };
     if (!d.videoCodec && !d.audioCodec) return { error: 'Could not open that stream (check the link, or whether it is online)' };
     allowedUrls.add(p);
-    const q = new URLSearchParams({ u: p, mode: d.mode === 'transcode' ? 'transcode' : 'remux', copyAudio: d.copyAudio ? '1' : '0', codec: d.videoCodec, acodec: d.audioCodec });
+    const q = new URLSearchParams({ u: p, mode: d.mode === 'transcode' ? 'transcode' : 'remux', copyAudio: d.copyAudio ? '1' : '0', codec: d.videoCodec, acodec: d.audioCodec, audio: String(d.audio) });
     return { ...d, url: 'app://streamurl/?' + q.toString(), streamed: true, name: p.split(/[?#]/)[0].split('/').pop() || p };
   }
   if (typeof p !== 'string' || !fs.existsSync(p)) return { error: 'File not found: ' + p };
@@ -206,18 +249,30 @@ async function prepare(p, caps) {
   const d = await media.describe(full, caps || {});
   const url = d.mode === 'direct'
     ? fileUrl(full)
-    : `app://stream/${encodeURIComponent(full)}?mode=${d.mode}&copyAudio=${d.copyAudio ? 1 : 0}&codec=${encodeURIComponent(d.videoCodec)}&acodec=${encodeURIComponent(d.audioCodec)}`;
-  return { ...d, url, name: path.basename(full), path: full, streamed: d.mode !== 'direct' };
+    : `app://stream/${encodeURIComponent(full)}?mode=${d.mode}&copyAudio=${d.copyAudio ? 1 : 0}&codec=${encodeURIComponent(d.videoCodec)}&acodec=${encodeURIComponent(d.audioCodec)}&audio=${d.audio}`;
+  return { ...d, sidecars: await media.sidecars(full), url, name: path.basename(full), path: full, streamed: d.mode !== 'direct' };
 }
 
 // ---- IPC -----------------------------------------------------------------------
-ipcMain.handle('open-video-dialog', () => openVideoDialog());
+ipcMain.handle('open-video-dialog', (_e, isPrivate) => openVideoDialog(!!isPrivate));
 ipcMain.handle('register-path', (_e, p) => {
   if (typeof p !== 'string' || !fs.existsSync(p)) return null;
   allowedFiles.add(path.resolve(p));
   return { name: path.basename(p), path: path.resolve(p) };
 });
 ipcMain.handle('prepare', (_e, p, caps) => prepare(p, caps));
+// Subtitles and preview pictures, only for videos the user has opened (or has in "Recently played").
+ipcMain.handle('subtitles', async (_e, p, which) => {
+  const full = path.resolve(String(p));
+  if (!allowedFiles.has(full)) return { error: 'Not allowed' };
+  try {
+    return { text: typeof which === 'string' ? await media.readSidecar(full, which) : await media.extractSubs(full, which) };
+  } catch (e) { return { error: e.message }; }
+});
+ipcMain.handle('thumbnail', async (_e, p, t, w) => {
+  if (!isVideoPath(p)) return null;
+  try { return await media.thumbnail(path.resolve(p), +t, +w); } catch { return null; }
+});
 ipcMain.handle('fetch-text', async (_e, u) => {
   try { return await media.fetchText(String(u)); } catch (e) { return { error: e.message }; }
 });
@@ -259,13 +314,24 @@ ipcMain.handle('open-model-dialog', async () => {
 });
 
 // ---- App lifecycle -------------------------------------------------------------
-if (!app.requestSingleInstanceLock()) {
+ipcMain.on('page-ready', (_e, info) => startup.ready({ ...info, safeMode }));
+ipcMain.handle('is-safe-mode', () => safeMode);
+ipcMain.on('renderer-failed', (_e, message) => {
+  // No usable WebGL: open again without the graphics driver instead of showing an error page.
+  startup.log('renderer failed:', String(message).slice(0, 300));
+  if (safeMode) return;
+  startup.nextStartSafe();
+  app.relaunch();
+  app.exit(0);
+});
+
+if (!firstInstance) {
   app.quit();
 } else {
   app.on('second-instance', (_e, argv) => {
     const p = argv.slice(1).reverse().find(isVideoPath);
     if (p) sendOpen(p);
-    else if (mainWindow) mainWindow.focus();
+    else revealWindow();
   });
   // macOS: file dropped on dock icon / "Open With"
   app.on('open-file', (e, p) => { e.preventDefault(); sendOpen(p); });
@@ -280,4 +346,11 @@ if (!app.requestSingleInstanceLock()) {
     app.on('activate', () => { if (BrowserWindow.getAllWindows().length === 0) createWindow(); });
   });
   app.on('window-all-closed', () => { if (process.platform !== 'darwin') app.quit(); });
+  app.on('before-quit', () => { quitting = true; });
+  // Never linger without a window: a stuck copy would swallow every later attempt to open the app.
+  app.on('will-quit', () => {
+    startup.log('quit');
+    media.stopAll();
+    setTimeout(() => app.exit(0), 3000).unref();
+  });
 }

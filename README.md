@@ -95,6 +95,14 @@ docker run -d --name lumen-vr-player -p 8095:8080 -p 8445:8443 \
 | **Settings** | **A/B compare (original \| enhanced)** |
 | <img src="docs/screenshot-settings.png" width="420"> | <img src="docs/screenshot-compare.png" width="420"> |
 
+### New in 1.9
+
+- **Previews.** Point at the progress line to see that moment before you jump. Recent videos on the start screen show a picture. Pictures are kept in memory only, never saved.
+- **Subtitles** (button in the dock, or `X`): tracks inside MKV/MP4 files, `.srt` `.vtt` `.ass` files next to the video (`Film.srt`, `Film.en.srt`), or any subtitle file you open or drop. Adjust timing and size. Picture-based subtitles (Blu-ray PGS, DVD) and subtitles inside the headset aren't supported yet.
+- **Audio tracks** (same menu, or `A`): switch language. Your choice carries over to the next video that has it.
+- **Private mode** saves nothing you watch. **Recently played** can also be hidden or locked with a PIN, and **Clear all history** wipes it (Settings → Privacy). The PIN hides the list; it doesn't encrypt files on the device.
+- **Opens reliably on Windows.** Clicking the icon brings back a minimised window, updates install only when you press *Restart & update*, and if the graphics driver keeps failing Lumen starts without it. *File → Show Log File* helps when something goes wrong (it never contains video names).
+
 ### The Orbital interface (new in 1.8)
 
 - **One continuous space.** The top bar and its search field stay put on every screen; **Resume** flies you into the sphere and the picture opens out of it; the start dock reshapes into the playback dock.

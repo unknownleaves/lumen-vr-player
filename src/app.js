@@ -4,6 +4,7 @@ import { AIUpscaler } from './ai.js';
 import { detectFormat, eyeAspect, formatHints, chooseFormat } from './detect.js';
 import { analyzeFrame, vote, toLuma, senseSize } from './vrsense.js';
 import { Queue } from './queue.js';
+import { parseSubs, cueAt, languageName } from './subs.js';
 import { parsePlaylist, isHlsPlaylist, groupsOf, looksLikeM3U, looksLikeList, isDashUrl, isStreamUrl, directListUrl, isVideoSitePage } from './m3u.js';
 import { perspective, multiply, invert, rotX, rotY } from './math.js';
 
@@ -30,6 +31,7 @@ const canvas = $('stage');
 const DEFAULTS = {
   upscale: 'gpu', scale: 'auto', sharpness: 0.5, boost: 'balanced', desktopStereo: 'left',
   aiApply: 'paused', tile: 256, backend: 'auto', fov: 90, volume: 1, muted: false, lastModel: '', gyro: true, autoVR: true, speed: 1, slowSound: 'pitch', slowTipShown: false,
+  subsOn: false, subLang: '', subSize: 1, audioLang: '', private: false, recents: 'show', pin: null, homeShots: true,
 };
 const S = Object.assign({}, DEFAULTS, load('lumen.settings', {}));
 const F = { projection: 'flat', stereo: 'mono', swap: false };   // current file's format
@@ -51,6 +53,7 @@ try {
   renderer = new Renderer(canvas);
 } catch (e) {
   document.body.innerHTML = `<p style="padding:40px;font:16px system-ui;color:#fff">Could not start the renderer: ${e.message}</p>`;
+  if (host && host.rendererFailed) host.rendererFailed(e.message);   // desktop: opens again without the graphics driver
   throw e;
 }
 const ai = new AIUpscaler();
@@ -106,7 +109,7 @@ function checkHealth() {
   // 1. Audio/time runs but no video frames arrive (e.g. an HEVC/Dolby Vision MP4 the GPU can't decode)
   if (!cur.streamed && !cur.retried && video.currentTime > 2.5 && health.frames < 3 && 'requestVideoFrameCallback' in video) {
     toast('This video’s format isn’t supported by your graphics driver — converting it…', 3500);
-    playItem(cur.item, { force: 'transcode', at: curTime() });
+    playItem(cur.item, { force: 'transcode', at: curTime(), audio: cur.info ? cur.info.audio : null });
     return;
   }
   // 2. Too many dropped frames → lighten the load
@@ -141,13 +144,15 @@ video.addEventListener('waiting', () => {
 });
 
 /** Turn a queue item into something playable. */
-async function prepareItem(item, force) {
+async function prepareItem(item, force, audio) {
   const c = caps();
   if (force) c.force = force;
+  if (Number.isInteger(audio)) c.audio = audio; else if (S.audioLang) c.audioLang = S.audioLang;
   if (item.url && isStreamUrl(item.url) && !item.url.startsWith(location.origin)) return prepareStream(item.url, c, force);
   if (item.path && host && host.prepare) return host.prepare(item.path, c);
   if (item.lib && server) {
     const q = new URLSearchParams({ path: item.lib, hevc: c.hevc ? '1' : '0', av1: c.av1 ? '1' : '0' });
+    audioQuery(q, c);
     const r = await fetch(apiUrl('/api/probe?' + q));
     if (!r.ok) return { error: (await r.json().catch(() => ({}))).error || 'Could not open ' + item.name };
     const info = await r.json();
@@ -163,6 +168,10 @@ async function prepareItem(item, force) {
   return { url: item.url, streamed: false, mode: 'direct' };
 }
 
+function audioQuery(q, c) {
+  if (Number.isInteger(c.audio)) q.set('audio', c.audio); else if (c.audioLang) q.set('alang', c.audioLang);
+}
+
 /** Live / network streams: desktop and server read them with FFmpeg; the Android app relays them itself. */
 async function prepareStream(url, c, force) {
   if (isVideoSitePage(url)) return { error: 'This channel is a YouTube (or similar) web page, not a video stream, so it can’t be played here.' };
@@ -170,6 +179,7 @@ async function prepareStream(url, c, force) {
   if (server) {
     const q = new URLSearchParams({ u: url, hevc: c.hevc ? '1' : '0', av1: c.av1 ? '1' : '0' });
     if (force) q.set('force', force);
+    audioQuery(q, c);
     const r = await fetch(apiUrl('/api/probe?' + q));
     const info = await r.json().catch(() => ({}));
     if (!r.ok) return { error: info.error || 'Could not open that stream' };
@@ -244,7 +254,7 @@ async function openM3U(item) {
   return true;
 }
 
-async function playItem(item, { autoplay = true, force = null, at = 0 } = {}) {
+async function playItem(item, { autoplay = true, force = null, at = 0, audio = null, keepView = false } = {}) {
   if (!item) return;
   if (!item.hls && !force && looksLikeList(item.path || item.lib || item.url || item.name)) {
     const isList = await openM3U(item);
@@ -260,12 +270,13 @@ async function playItem(item, { autoplay = true, force = null, at = 0 } = {}) {
   fileName = item.name || 'video';
   $('title').textContent = fileName;
   document.body.classList.add('loaded');
-  const info = await prepareItem(item, force);
+  const info = await prepareItem(item, force, audio);
   if (token !== cur.token) return;                    // another item was chosen meanwhile
   if (!info || info.error || !info.url) { toast(info && info.error ? info.error : 'Could not open ' + fileName, 5000); return; }
   Object.assign(cur, { item, info, url: info.url, offset: 0, streamed: !!info.streamed, duration: info.live ? 0 : info.duration || 0, retried: !!force, maxWidth: 0, live: !!info.live });
   if (cur.live) at = 0;
-  if (info.mode && info.mode !== 'direct' && !force) toast(info.mode === 'transcode' ? `Converting ${info.videoCodec || 'video'} for playback…` : 'Preparing ' + (info.reason || 'video') + '…', 2500);
+  setupTracks(keepView);
+  if (info.mode && info.mode !== 'direct' && !force && !keepView) toast(info.mode === 'transcode' ? `Converting ${info.videoCodec || 'video'} for playback…` : 'Preparing ' + (info.reason || 'video') + '…', 2500);
   if (cur.streamed) cur.offset = at;
   const crossOrigin = /^https?:/i.test(cur.url) && !cur.url.startsWith(location.origin);
   if (crossOrigin) video.crossOrigin = 'anonymous'; else video.removeAttribute('crossorigin');
@@ -274,13 +285,14 @@ async function playItem(item, { autoplay = true, force = null, at = 0 } = {}) {
   resetHealth();
   if (!cur.streamed && at) video.addEventListener('loadedmetadata', () => { video.currentTime = at; }, { once: true });
   aiInvalidate();
-  yaw = 0; pitch = 0;
-  resetZoom(false);
+  if (!keepView) { yaw = 0; pitch = 0; resetZoom(false); }
   video.addEventListener('loadedmetadata', () => {
     if (token !== cur.token) return;
+    if (keepView) { syncUI(); if (autoplay) video.play().catch(() => {}); return; }   // same video, other audio track
     const remembered = load('lumen.fmt.' + fileName, null);
     Object.assign(F, remembered || detectFormat(fileName, video.videoWidth, video.videoHeight, info));
     syncUI();
+    noteFormat();
     if (!remembered) startSensing(token, info);
     if (autoplay) video.play().catch(() => { /* autoplay may need a click */ });
   }, { once: true });
@@ -305,9 +317,22 @@ function seekTo(t) {
 // ------------------------------------------------------------------------------------------------
 // Queue, repeat, shuffle, playlists
 const queue = new Queue();
-queue.restore(load('lumen.queue', null));
-queue.onchange = () => { renderQueue(); saveQueueState(); syncPlaylistButtons(); };
-function saveQueueState() { save('lumen.queue', queue); }
+let beforePrivate = new Set();                  // queue items that were there before private mode was turned on
+queue.restore(S.recents === 'show' ? load('lumen.queue', null) : null);
+if (S.private) beforePrivate = new Set(queue.items.map((it) => it.id));
+queue.onchange = () => { if (S.private) for (const it of queue.items) if (!beforePrivate.has(it.id)) it.priv = true; renderQueue(); saveQueueState(); syncPlaylistButtons(); };
+function saveQueueState() {
+  if (S.recents !== 'show') return;                 // a hidden or locked list shouldn't be readable from the queue either
+  const q = JSON.parse(JSON.stringify(queue));
+  if (queue.items.some((it) => it.priv)) {
+    const secret = new Set(queue.items.filter((it) => it.priv).map(itemKey));
+    q.items = q.items.filter((it) => !secret.has(itemKey(it)));
+    q.index = -1;
+  }
+  save('lumen.queue', q);
+}
+/** Watched in private mode: leave no trace of it, even after private mode is turned off again. */
+const untraced = (it) => S.private || !!(it && it.priv);
 
 function playIndex(i, opts) { const it = queue.select(i); if (it) playItem(it, opts); }
 function playNext(auto = false) {
@@ -364,7 +389,7 @@ let addMode = false;   // file picker / library used for "Add videos" instead of
 async function openDialog(add = false) {
   addMode = add;
   if (host) {
-    const list = await host.openVideoDialog();
+    const list = await host.openVideoDialog(S.private);
     if (list && list.length) addAndPlay(list.map((p) => ({ name: p.name, path: p.path })), { play: !add });
   } else if (server) openLibrary();
   else $('fileInput').click();
@@ -392,7 +417,7 @@ video.addEventListener('error', () => {
   }
   if (!cur.retried && ((host && (cur.item.path || isStreamUrl(cur.item.url))) || (server && (cur.item.lib || isStreamUrl(cur.item.url)))) && (!cur.info || cur.info.ffmpeg !== false)) {
     toast('Converting this video for playback…', 2500);
-    playItem(cur.item, { force: 'transcode', at: curTime() });
+    playItem(cur.item, { force: 'transcode', at: curTime(), audio: cur.info ? cur.info.audio : null });
     return;
   }
   toast(err && err.code === 4
@@ -410,6 +435,8 @@ window.addEventListener('drop', async (e) => {
   if (!isFileDrag(e)) return;
   e.preventDefault(); dragDepth = 0; $('drop').hidden = true;
   const files = [...e.dataTransfer.files];
+  const sub = files.find((f) => SUB_FILE.test(f.name));
+  if (sub && files.length === 1 && cur.item) return loadSubFile(sub);
   const model = files.find((f) => f.name.toLowerCase().endsWith('.onnx'));
   if (model) return loadModelFile(model);
   const items = await itemsFromFiles(files);
@@ -646,6 +673,7 @@ function loop(now) {
   processFrame(false);
   drawDesktop();
   updateTimeline();
+  drawSubs();
   if (now - stats.t0 > 1000) {
     stats.fps = stats.frames * 1000 / (now - stats.t0);
     stats.frames = 0; stats.t0 = now;
@@ -882,9 +910,10 @@ function autoDetectFormat() {
   startSensing(cur.token, cur.info);
 }
 
-function closePops() { $('fmtPop').hidden = true; $('upPop').hidden = true; }
+function closePops() { for (const id of ['fmtPop', 'upPop', 'subPop']) $(id).hidden = true; }
 $('fmtBtn').onclick = (e) => { e.stopPropagation(); const h = $('fmtPop').hidden; closePops(); buildPops(); $('fmtPop').hidden = !h; };
 $('upBtn').onclick = (e) => { e.stopPropagation(); const h = $('upPop').hidden; closePops(); buildPops(); $('upPop').hidden = !h; };
+$('subBtn').onclick = (e) => { e.stopPropagation(); const h = $('subPop').hidden; closePops(); buildTracksPop(); $('subPop').hidden = !h; };
 document.addEventListener('click', (e) => { if (!e.target.closest('.pop-wrap')) closePops(); });
 
 // ---- Picture-based VR detection --------------------------------------------------------------
@@ -973,7 +1002,8 @@ function setFormat(f, remember = $('rememberChk').checked, auto = false) {
   if (!auto) sense.manual = true;                        // the user chose: stop auto-detection for this video
   Object.assign(F, f);
   if (f.swap === undefined) F.swap = $('swapChk').checked;
-  if (remember && fileName) save('lumen.fmt.' + fileName, F);
+  if (remember && fileName && !untraced(cur.item)) save('lumen.fmt.' + fileName, F);
+  noteFormat();
   yaw = 0; pitch = 0; dirty = true;
   resetZoom(false);
   syncUI();
@@ -1173,17 +1203,19 @@ $('seek').addEventListener('input', (e) => {
   seeking = true;
   const t = (e.target.value / 1000) * totalTime();
   $('cur').textContent = fmt(t);
+  document.querySelector('.seek').classList.add('scrub');
+  showSeekTip(e.target.value / 1000);
   if (!cur.streamed && totalTime()) seekTo(t);          // live scrubbing for directly playable files
 });
 $('seek').addEventListener('change', (e) => {
   if (cur.streamed && totalTime()) seekTo((e.target.value / 1000) * totalTime());   // converted streams seek on release
   seeking = false;
+  document.querySelector('.seek').classList.remove('scrub');
 });
 $('seek').addEventListener('mousemove', (e) => {
   const r = e.currentTarget.getBoundingClientRect();
   const f = Math.max(0, Math.min(1, (e.clientX - r.left) / r.width));
-  $('seekTip').style.left = f * 100 + '%';
-  $('seekTip').textContent = fmt(f * totalTime());
+  showSeekTip(f);
 });
 function updateTimeline() {
   const live = isLive();
@@ -1346,7 +1378,7 @@ video.addEventListener('pause', wake);
 
 // Keyboard
 window.addEventListener('keydown', (e) => {
-  if (e.target.matches('input[type=text], input[type=search], select') || e.ctrlKey || e.metaKey || e.altKey) return;
+  if (e.target.matches('input[type=text], input[type=search], input[type=password], select') || e.ctrlKey || e.metaKey || e.altKey) return;
   const k = e.key;
   const handled = true;
   const onHome = !document.body.classList.contains('loaded');
@@ -1378,6 +1410,8 @@ window.addEventListener('keydown', (e) => {
     case 'v': case 'V': toggleVR(); break;
     case 'r': case 'R': recenter(); break;
     case 'i': case 'I': toggleStats(); break;
+    case 'x': case 'X': nextSubs(); break;
+    case 'a': case 'A': nextAudio(); break;
     case 's': case 'S': $('gearBtn').click(); break;
     case 'p': case 'P': {
       const list = FORMATS.filter((f) => f !== 'sep');
@@ -1389,7 +1423,7 @@ window.addEventListener('keydown', (e) => {
     case '[': setSpeed(-1); break;
     case ']': setSpeed(1); break;
     case '?': $('help').hidden = !$('help').hidden; break;
-    case 'Escape': $('recent').hidden = true; $('help').hidden = true; $('streamDlg').hidden = true; $('panel').hidden = true; $('library').hidden = true; toggleQueue(false); closePops(); break;
+    case 'Escape': $('pinDlg').hidden = true; $('recent').hidden = true; $('help').hidden = true; $('streamDlg').hidden = true; $('panel').hidden = true; $('library').hidden = true; toggleQueue(false); closePops(); break;
     default: return;
   }
   if (handled) e.preventDefault();
@@ -1412,15 +1446,27 @@ function sleep(ms) { return new Promise((r) => setTimeout(r, ms)); }
 const RECENT_MAX = 12;
 const itemKey = (it) => it.path || it.lib || it.url || it.name;
 function addRecent(item) {
-  if (!item || item.file) return;                     // files picked from the device can't be reopened later
+  if (!item || item.file || untraced(item)) return;   // files picked from the device can't be reopened later
   const entry = { name: item.name, path: item.path, lib: item.lib, url: item.url && !String(item.url).startsWith('blob:') ? item.url : undefined, at: Date.now() };
   if (!entry.path && !entry.lib && !entry.url) return;
-  const list = load('lumen.recent', []).filter((r) => itemKey(r) !== itemKey(entry));
+  const old = load('lumen.recent', []);
+  const list = old.filter((r) => itemKey(r) !== itemKey(entry));
+  const before = old.find((r) => itemKey(r) === itemKey(entry));
+  if (before && before.fmt) entry.fmt = before.fmt;
   list.unshift(entry);
   save('lumen.recent', list.slice(0, RECENT_MAX));
 }
+/** Remember a video's layout with its entry, so its card shows the right label and only one eye's picture. */
+function noteFormat() {
+  if (!cur.item || untraced(cur.item)) return;
+  const list = load('lumen.recent', []);
+  const r = list.find((x) => itemKey(x) === itemKey(cur.item));
+  if (!r) return;
+  r.fmt = { projection: F.projection, stereo: F.stereo };
+  save('lumen.recent', list);
+}
 function savePosition() {
-  if (!cur.item || !totalTime()) return;
+  if (!cur.item || !totalTime() || untraced(cur.item)) return;
   const pos = load('lumen.positions', {});
   const t = curTime(), d = totalTime();
   const k = itemKey(cur.item);
@@ -1448,16 +1494,16 @@ function renderHome() {
   $('resumeBtn').hidden = !hasCurrent;
   document.body.classList.toggle('has-resume', hasCurrent);
   if (hasCurrent) {
-    $('resumeName').textContent = cur.item.name;
+    $('resumeName').textContent = recentsVisible() ? cur.item.name : 'Paused video';
     $('resumeTime').textContent = totalTime() ? `${fmt(curTime())} / ${fmt(totalTime())}` : '';
   }
   // Recently played (that this device can reopen)
   const canReopen = (r) => (r.path && host) || (r.lib && server) || r.url;
-  const list = load('lumen.recent', []).filter(canReopen).filter((r) => !hasCurrent || itemKey(r) !== itemKey(cur.item));
+  const list = visibleRecents().filter(canReopen).filter((r) => !hasCurrent || itemKey(r) !== itemKey(cur.item));
   const pos = load('lumen.positions', {});
   const ol = $('orbitList');
   ol.innerHTML = '';
-  for (const r of list.slice(0, 5)) {
+  list.slice(0, 5).forEach((r, n) => {
     const li = document.createElement('li');
     const p = pos[itemKey(r)];
     const k = orbitKind(r);
@@ -1465,7 +1511,9 @@ function renderHome() {
     li.firstChild.title = r.name;
     li.firstChild.onclick = () => openRecent(r);
     ol.append(li);
-  }
+    if (S.homeShots && n < 4) addCardShot(li.firstChild, r, p);
+  });
+  renderPrivacy();
   $('recentAll').hidden = list.length <= 5;
   $('recentAll').textContent = `All recently played (${list.length})`;
   renderStatusLine();
@@ -1482,14 +1530,14 @@ function renderHome() {
 
 function orbitKind(r) {
   if (r.url && !/\.(mp4|mkv|webm|mov|m4v|avi)(\?|$)/i.test(r.url)) return { cls: '', label: 'Stream' };
-  const f = detectFormat(r.name || '', 0, 0);
+  const f = r.fmt || detectFormat(r.name || '', 0, 0);
   const st = f.stereo !== 'mono' ? ' 3D' : '';
   if (f.projection === 'equi360') return { cls: 'k-360', label: '360°' + st };
   if (f.projection !== 'flat') return { cls: 'k-vr3d', label: '180°' + st };
   return { cls: st ? 'k-vr3d' : '', label: st ? '3D' : (r.name.split('.').pop() || 'video').slice(0, 5) };
 }
 function renderStatusLine() {
-  const parts = [`Upscale ${S.upscale}`, `Boost ${S.boost}`, `Auto-detect ${S.autoVR ? 'on' : 'off'}`];
+  const parts = [...(S.private ? ['Private mode'] : []), `Upscale ${S.upscale}`, `Boost ${S.boost}`, `Auto-detect ${S.autoVR ? 'on' : 'off'}`];
   const srv = serverLabel();
   if (srv) parts.push('Server ' + srv);
   $('statusLine').textContent = parts.join(' · ');
@@ -1538,12 +1586,398 @@ $('endHome').onclick = () => { hideEndCard(); goHome(); };
 $('endReplay').onclick = () => { hideEndCard(); seekTo(0); video.play().catch(() => {}); };
 $('endOpen').onclick = () => { hideEndCard(); goHome(); openDialog(false); };
 $('resumeBtn').onclick = resumePlayer;
-$('recentClear').onclick = () => { save('lumen.recent', []); $('recent').hidden = true; renderHome(); };
+$('recentClear').onclick = () => { save('lumen.recent', []); save('lumen.positions', {}); $('recent').hidden = true; renderHome(); };
 $('recentAll').onclick = () => { $('recent').hidden = false; };
 $('recentClose').onclick = () => { $('recent').hidden = true; };
 $('recent').onclick = (e) => { if (e.target.id === 'recent') $('recent').hidden = true; };
 $('homeLists').onclick = () => { toggleQueue(true); showQueueTab('lists'); };
 $('cmdBtn').onclick = () => openCmd();
+
+// ------------------------------------------------------------------------------------------------
+// Preview pictures: over the progress line and on the start screen's cards. Kept in memory only, never on disk.
+const shots = new Map();                             // key → object URL, or null when there is no picture
+const SHOTS_MAX = 160;
+async function getShot(item, t, w) {
+  const key = `${itemKey(item)}|${t}|${w}`;
+  if (shots.has(key)) return shots.get(key);
+  let blob = null;
+  try {
+    if (host && host.thumbnail && item.path) {
+      const b = await host.thumbnail(item.path, t, w);
+      if (b) blob = new Blob([b], { type: 'image/jpeg' });
+    } else if (server && item.lib) {
+      const r = await fetch(apiUrl('/thumb' + item.lib.split('/').map(encodeURIComponent).join('/') + `?t=${t}&w=${w}`));
+      if (r.ok && /^image\//.test(r.headers.get('content-type') || '')) blob = await r.blob();
+    }
+    if (!blob && t >= 0 && item === cur.item && !cur.streamed && !cur.live) blob = await grabShot(t, w);
+  } catch { /* no picture for this one */ }
+  const url = blob ? URL.createObjectURL(blob) : null;
+  shots.set(key, url);
+  if (shots.size > SHOTS_MAX) {
+    const [k, u] = shots.entries().next().value;
+    shots.delete(k);
+    if (u) URL.revokeObjectURL(u);
+  }
+  return url;
+}
+/** Files opened straight from this device (phones, browsers): read the picture with a hidden copy of the video. */
+let grab = null;
+async function grabShot(t, w) {
+  if (!grab || grab.src !== cur.url) {
+    dropGrab();
+    const v = Object.assign(document.createElement('video'), { muted: true, preload: 'auto', playsInline: true });
+    if (video.crossOrigin) v.crossOrigin = video.crossOrigin;
+    v.src = cur.url;
+    grab = { v, src: cur.url };
+    await waitFor(v, 'loadedmetadata', 8000);
+  }
+  const { v } = grab;
+  v.currentTime = t;
+  await waitFor(v, 'seeked', 6000);
+  const c = document.createElement('canvas');
+  c.width = w; c.height = Math.max(2, Math.round(w * v.videoHeight / v.videoWidth));
+  c.getContext('2d').drawImage(v, 0, 0, c.width, c.height);
+  return new Promise((ok) => c.toBlob(ok, 'image/jpeg', 0.75));
+}
+function dropGrab() { if (grab) { grab.v.removeAttribute('src'); grab.v.load(); grab = null; } }
+
+/** Show a picture in a box; for 3D videos only the left eye's half. */
+function paintShot(el, url, f) {
+  el.style.backgroundImage = `url("${url}")`;
+  const squeezed = f.projection === 'flat';          // flat 3D: each half is stretched to fill the box
+  el.style.backgroundSize = f.stereo === 'sbs' ? (squeezed ? '200% 100%' : '200% auto') : f.stereo === 'tb' ? (squeezed ? '100% 200%' : 'auto 200%') : 'cover';
+  el.style.backgroundPosition = f.stereo === 'sbs' ? '0 50%' : f.stereo === 'tb' ? '50% 0' : 'center';
+}
+
+const seekShot = { want: null, busy: false };
+function showSeekTip(f) {
+  const d = totalTime(), tip = $('seekTip');
+  $('seekTime').textContent = fmt(f * d);
+  const canShow = d > 0 && !!cur.item && !cur.live && !!((host && cur.item.path) || (server && cur.item.lib) || (!cur.streamed && cur.item.file));
+  const box = $('seekShot');
+  const half = canShow ? 112 : 30, W = tip.parentElement.clientWidth;
+  tip.style.left = Math.max(half, Math.min(W - half, f * W)) + 'px';   // keep the picture on screen at both ends
+  if (!canShow) { box.hidden = true; return; }
+  const a = Math.max(0.8, Math.min(2.4, eyeAspect(video.videoWidth, video.videoHeight, F.stereo) || 1.78));
+  box.style.aspectRatio = String(a);
+  box.style.width = Math.round(a >= 1.3 ? 208 : 150 * a) + 'px';
+  const step = Math.max(2, d / 240);
+  seekShot.want = { item: cur.item, t: Math.round(Math.floor((f * d) / step) * step * 10) / 10 };
+  pumpSeekShot();
+}
+async function pumpSeekShot() {
+  if (seekShot.busy) return;
+  seekShot.busy = true;
+  try {
+    while (seekShot.want) {                           // only the newest position matters
+      const { item, t } = seekShot.want;
+      seekShot.want = null;
+      const box = $('seekShot');
+      box.classList.add('old');
+      const url = await getShot(item, t, F.stereo === 'sbs' ? 480 : 320);
+      if (item !== cur.item) { box.hidden = true; continue; }
+      if (seekShot.want && !url) continue;
+      box.hidden = !url;
+      if (url) { paintShot(box, url, F); if (!seekShot.want) box.classList.remove('old'); }
+    }
+  } finally { seekShot.busy = false; }
+}
+
+async function addCardShot(btn, r, pos) {
+  const url = await getShot(r, pos || -1, 480);
+  if (!url || !btn.isConnected) return;
+  const el = document.createElement('span');
+  el.className = 'orb-shot';
+  paintShot(el, url, r.fmt || detectFormat(r.name || '', 0, 0));
+  btn.classList.add('has-shot');
+  btn.prepend(el);
+}
+
+// ------------------------------------------------------------------------------------------------
+// Subtitles and audio tracks
+const SUB_FILE = /\.(srt|vtt|ass|ssa)$/i;
+const tracks = { list: [], sel: null, cues: [], delay: 0, shown: '', job: 0 };
+const audioTracks = () => (cur.info && cur.info.audios) || [];
+
+function trackLabel(t) {
+  const lang = languageName(t.lang);
+  const parts = [lang, t.title && t.title.toLowerCase() !== lang.toLowerCase() ? t.title : ''].filter(Boolean);
+  return (parts.join(' · ') || `Track ${t.index + 1}`) + (t.forced ? ' (forced)' : '');
+}
+const audioLabel = (t) => [trackLabel(t), t.channels].filter(Boolean).join(' · ');
+function trackSummary() {
+  const a = audioTracks().find((t) => t.index === cur.info.audio);
+  return [tracks.sel ? 'subtitles ' + tracks.sel.label : 'subtitles off', audioTracks().length > 1 && a ? 'audio ' + trackLabel(a) : ''].filter(Boolean).join(' · ');
+}
+
+/** A new video was opened: list its subtitles and turn on the preferred ones. */
+function setupTracks(keep) {
+  if (keep) return;
+  tracks.job++;
+  Object.assign(tracks, { list: [], sel: null, cues: [], delay: 0 });
+  dropGrab();
+  $('seekShot').hidden = true;
+  const info = cur.info || {};
+  // Subtitles inside a network stream can't be read ahead of time, so only files list them.
+  if (!isStreamUrl(cur.item.url)) for (const t of info.subs || []) tracks.list.push({ label: trackLabel(t) + (t.text ? '' : ' (picture-based)'), lang: t.lang, which: t.index, text: t.text, forced: t.forced });
+  for (const f of info.sidecars || []) {
+    const code = f.label.split('.').pop();
+    tracks.list.push({ label: f.label ? `${languageName(code)} (file)` : 'Subtitle file', lang: code.toLowerCase(), which: f.file, text: true });
+  }
+  $('subBtn').classList.toggle('has', tracks.list.length > 0 || audioTracks().length > 1);
+  syncTracks();
+  if (S.subsOn) {
+    const usable = tracks.list.filter((t) => t.text !== false && !t.forced);
+    const same = (t) => S.subLang && languageName(t.lang) === languageName(S.subLang);
+    const pick = usable.find(same) || (S.subLang ? usable.find((t) => !t.lang) : usable[0]);
+    if (pick) selectSubs(pick);
+  }
+}
+function syncTracks() { $('subBtn').classList.toggle('on', !!tracks.sel); if (!$('subPop').hidden) buildTracksPop(); }
+
+async function selectSubs(t, byUser = false) {
+  const job = ++tracks.job;
+  tracks.sel = t; tracks.cues = [];
+  if (byUser) { S.subsOn = !!t; if (t && t.lang) S.subLang = t.lang; persist(); }
+  syncTracks();
+  if (!t) { if (byUser) toast('Subtitles off'); return; }
+  if (!t.cues) {
+    const slow = setTimeout(() => { if (job === tracks.job) toast('Reading subtitles… long videos can take a moment', 4000); }, 900);
+    try {
+      t.cues = parseSubs(await fetchSubs(cur.item, t.which));
+      if (!t.cues.length) throw new Error('There are no subtitles in that track');
+    } catch (e) {
+      t.cues = null;
+      if (job === tracks.job) { tracks.sel = null; syncTracks(); toast(e.message || 'Those subtitles could not be read', 4000); }
+      return;
+    } finally { clearTimeout(slow); }
+  }
+  if (job !== tracks.job) return;                    // another choice was made meanwhile
+  tracks.cues = t.cues;
+  if (byUser) toast('Subtitles: ' + t.label);
+}
+async function fetchSubs(item, which) {
+  let r = null;
+  if (host && item.path) r = await host.subtitles(item.path, which);
+  else if (server && item.lib) {
+    const q = new URLSearchParams({ path: item.lib });
+    if (typeof which === 'string') q.set('file', which); else q.set('index', which);
+    r = await (await fetch(apiUrl('/api/subtitles?' + q))).json();
+  }
+  if (!r || r.error) throw new Error((r && r.error) || 'Those subtitles could not be read');
+  return r.text;
+}
+async function loadSubFile(file) {
+  if (!cur.item) return toast('Open a video first');
+  if (file.size > 10 * 1024 * 1024) return toast('That subtitle file is too large');
+  const buf = await file.arrayBuffer();
+  let text;
+  try { text = new TextDecoder('utf-8', { fatal: true }).decode(buf); } catch { text = new TextDecoder(new Uint8Array(buf)[0] === 0xff ? 'utf-16le' : 'windows-1252').decode(buf); }
+  const cues = parseSubs(text);
+  if (!cues.length) return toast('No subtitles found in that file', 3500);
+  const t = { label: file.name, lang: '', which: null, text: true, cues };
+  tracks.list.push(t);
+  $('subBtn').classList.add('has');
+  selectSubs(t, true);
+}
+const pickSubFile = () => $('subInput').click();
+$('subInput').addEventListener('change', (e) => { const f = e.target.files[0]; e.target.value = ''; if (f) loadSubFile(f); });
+
+function drawSubs() {
+  const text = tracks.sel && tracks.cues.length && !video.ended ? cueAt(tracks.cues, curTime() - tracks.delay) : '';
+  if (text === tracks.shown) return;
+  tracks.shown = text;
+  const el = $('subs');
+  el.hidden = !text;
+  document.body.classList.toggle('has-subs', !!text);
+  el.replaceChildren(...text.split('\n').map((l) => { const s = document.createElement('span'); s.textContent = l; return s; }));
+}
+function shiftSubs(by) {
+  tracks.delay = Math.round((tracks.delay + by) * 100) / 100;
+  if ($('subDelay')) $('subDelay').textContent = delayText();
+}
+const delayText = () => (tracks.delay ? `${tracks.delay > 0 ? '+' : '−'}${Math.abs(tracks.delay).toFixed(2)} s` : 'In sync');
+
+function setAudio(index) {
+  const t = audioTracks().find((x) => x.index === index);
+  if (!t || !cur.item || index === cur.info.audio) return;
+  if (t.lang && audioTracks().filter((x) => x.lang === t.lang).length === 1) { S.audioLang = t.lang; persist(); }
+  toast('Audio: ' + audioLabel(t));
+  playItem(cur.item, { at: curTime(), autoplay: !video.paused, audio: index, keepView: true });
+}
+function nextAudio() {
+  const l = audioTracks();
+  if (l.length < 2) return toast('This video has one audio track');
+  setAudio(l[(l.findIndex((t) => t.index === cur.info.audio) + 1) % l.length].index);
+}
+function nextSubs() {
+  const l = [null, ...tracks.list.filter((t) => t.text !== false)];
+  if (l.length < 2) return toast('No subtitles in this video. Open a file from the subtitles menu, or drop one here.', 4000);
+  selectSubs(l[(l.indexOf(tracks.sel) + 1) % l.length], true);
+}
+
+function buildTracksPop() {
+  const pop = $('subPop');
+  pop.innerHTML = '';
+  const head = (t) => { const h = document.createElement('div'); h.className = 'head'; h.textContent = t; pop.append(h); };
+  const row = (label, on, run, off = false) => {
+    const b = document.createElement('button');
+    b.innerHTML = `<span>${esc(label)}</span>`;
+    b.title = label;
+    b.classList.toggle('sel', on);
+    b.disabled = off;
+    b.onclick = () => { closePops(); run(); };
+    pop.append(b);
+  };
+  head('Subtitles');
+  row('Off', !tracks.sel, () => selectSubs(null, true));
+  for (const t of tracks.list) row(t.label, tracks.sel === t, () => selectSubs(t, true), t.text === false);
+  row('Open a subtitle file…', false, pickSubFile);
+  if (tracks.sel) {
+    const d = document.createElement('div');
+    d.className = 'delay';
+    d.innerHTML = '<button title="Show earlier" aria-label="Show subtitles earlier">−</button><span id="subDelay"></span><button title="Show later" aria-label="Show subtitles later">+</button>';
+    d.children[1].textContent = delayText();
+    d.children[0].onclick = () => shiftSubs(-0.25);
+    d.children[2].onclick = () => shiftSubs(0.25);
+    pop.append(d);
+  }
+  if (audioTracks().length > 1) {
+    pop.append(document.createElement('hr'));
+    head('Audio');
+    for (const t of audioTracks()) row(audioLabel(t), t.index === cur.info.audio, () => setAudio(t.index));
+  }
+}
+function applySubSize() { document.documentElement.style.setProperty('--sub', S.subSize); $('subSizeSel').value = String(S.subSize); }
+$('subSizeSel').onchange = (e) => { S.subSize = +e.target.value || 1; persist(); applySubSize(); };
+applySubSize();
+
+// ------------------------------------------------------------------------------------------------
+// Privacy: private mode, and hiding or locking the history
+let lockOpen = false;                                // the PIN was entered since the app was opened
+function recentsVisible() { return !S.private && (S.recents === 'show' || (S.recents === 'lock' && lockOpen)); }
+function visibleRecents() { return recentsVisible() ? load('lumen.recent', []) : []; }
+
+function renderPrivacy() {
+  $('privChip').hidden = !S.private;
+  $('privChk').checked = S.private;
+  $('recentsSel').value = S.recents;
+  $('homeShotsChk').checked = S.homeShots;
+  $('lockNow').hidden = !(S.recents === 'lock' && lockOpen);
+  const note = $('privNote');
+  const locked = S.recents === 'lock' && !lockOpen && !S.private;
+  note.hidden = !(S.private || locked);
+  note.innerHTML = S.private ? 'Private mode is on. What you watch isn’t saved.' : locked ? 'Recently played is locked. <button id="unlockBtn">Unlock</button>' : '';
+  if (locked) $('unlockBtn').onclick = unlockRecents;
+}
+function setPrivate(on) {
+  if (on === S.private) return;
+  if (on) { savePosition(); beforePrivate = new Set(queue.items.map((it) => it.id)); }
+  S.private = on;
+  persist();
+  if (!on) {
+    // What was watched in private stays out of the lists; drop it from the queue, except what's open right now.
+    for (let i = queue.items.length - 1; i >= 0; i--) if (queue.items[i].priv && i !== queue.index) queue.remove(i);
+  }
+  renderHome(); renderQueue();
+  toast(on ? 'Private mode on: nothing you watch is saved' : 'Private mode off', 2600);
+}
+$('privChk').onchange = (e) => setPrivate(e.target.checked);
+$('privChip').onclick = () => setPrivate(false);
+$('homeShotsChk').onchange = (e) => { S.homeShots = e.target.checked; persist(); renderHome(); };
+
+// A short PIN can't protect data from someone who digs through this device's files; it keeps the list off the screen.
+function pinHash(pin, salt) {
+  let a = 0xdeadbeef, b = 0x41c6ce57;
+  const s = salt + ':' + pin;
+  for (let n = 0; n < 4000; n++) for (let i = 0; i < s.length; i++) {
+    const ch = s.charCodeAt(i) + n;
+    a = Math.imul(a ^ ch, 2654435761); b = Math.imul(b ^ ch, 1597334677);
+    a ^= b >>> 15; b ^= a >>> 13;
+  }
+  return (a >>> 0).toString(16) + (b >>> 0).toString(16);
+}
+/** Ask for the PIN. mode 'set' chooses a new one, 'open' checks it. Resolves true when done. */
+let pinDone = null;
+function askPin(mode, text) {
+  if (pinDone) pinDone(false);
+  let first = '';
+  $('pinTitle').textContent = mode === 'set' ? 'Choose a PIN' : 'Enter your PIN';
+  $('pinText').textContent = text;
+  $('pinMsg').textContent = '';
+  $('pinInput').value = '';
+  $('pinForgot').hidden = mode === 'set';
+  $('pinDlg').hidden = false;
+  setTimeout(() => $('pinInput').focus(), 30);
+  return new Promise((resolve) => {
+    pinDone = (ok) => { pinDone = null; $('pinDlg').hidden = true; $('pinInput').value = ''; resolve(ok); };
+    $('pinForm').onsubmit = (e) => {
+      e.preventDefault();
+      const v = $('pinInput').value.trim();
+      if (mode === 'open') {
+        if (S.pin && pinHash(v, S.pin.salt) === S.pin.hash) return pinDone(true);
+        $('pinMsg').textContent = 'That PIN isn’t right.'; $('pinInput').select();
+        return;
+      }
+      if (!/^\d{4,8}$/.test(v)) { $('pinMsg').textContent = 'Use 4 to 8 digits.'; return; }
+      if (!first) { first = v; $('pinInput').value = ''; $('pinMsg').textContent = ''; $('pinText').textContent = 'Type the same PIN again.'; return; }
+      if (v !== first) { first = ''; $('pinInput').value = ''; $('pinText').textContent = text; $('pinMsg').textContent = 'The two PINs were different. Start again.'; return; }
+      const salt = Math.random().toString(36).slice(2) + Date.now().toString(36);
+      S.pin = { salt, hash: pinHash(v, salt) };
+      persist();
+      pinDone(true);
+    };
+  });
+}
+$('pinCancel').onclick = () => { if (pinDone) pinDone(false); };
+$('pinInput').addEventListener('keydown', (e) => { e.stopPropagation(); if (e.key === 'Escape' && pinDone) pinDone(false); });
+$('pinForgot').onclick = () => {
+  if ($('pinForgot').textContent !== 'Clear history and remove PIN?') { $('pinForgot').textContent = 'Clear history and remove PIN?'; return; }
+  $('pinForgot').textContent = 'Forgot PIN';
+  clearHistory();
+  S.recents = 'show'; S.pin = null; lockOpen = false; persist();
+  if (pinDone) pinDone(false);
+  renderHome();
+  toast('History cleared and PIN removed', 3000);
+};
+async function unlockRecents() {
+  if (await askPin('open', 'Your PIN shows Recently played until you lock it again or close Lumen.')) { lockOpen = true; renderHome(); }
+}
+function lockNow() { lockOpen = false; $('recent').hidden = true; renderHome(); toast('Recently played is locked'); }
+$('lockNow').onclick = lockNow;
+$('recentsSel').onchange = async (e) => {
+  const to = e.target.value, from = S.recents;
+  let ok = true;
+  if (from === 'lock' && !lockOpen) ok = await askPin('open', 'Enter your PIN to change this setting.');
+  if (ok && to === 'lock') ok = await askPin('set', 'Choose 4 to 8 digits. You’ll need them to see Recently played.');
+  if (ok) {
+    S.recents = to;
+    if (to !== 'lock') S.pin = null;
+    lockOpen = false;
+    persist();
+    if (to === 'show') saveQueueState(); else localStorage.removeItem('lumen.queue');
+  }
+  renderHome();
+};
+
+function clearHistory() {
+  for (const k of Object.keys(localStorage)) {
+    if (k.startsWith('lumen.fmt.') || ['lumen.recent', 'lumen.positions', 'lumen.queue', 'lumen.streamLinks', 'lumen.libPath'].includes(k)) localStorage.removeItem(k);
+  }
+  libPath = '/';
+  for (let i = queue.items.length - 1; i >= 0; i--) if (i !== queue.index || !document.body.classList.contains('loaded')) queue.remove(i);
+  for (const u of shots.values()) if (u) URL.revokeObjectURL(u);
+  shots.clear();
+  localStorage.removeItem('lumen.queue');
+}
+$('histClear').onclick = () => {
+  const b = $('histClear');
+  if (b.textContent !== 'Clear everything?') { b.textContent = 'Clear everything?'; setTimeout(() => { b.textContent = 'Clear all history'; }, 3000); return; }
+  b.textContent = 'Clear all history';
+  clearHistory();
+  renderHome();
+  toast('History cleared');
+};
 
 // ------------------------------------------------------------------------------------------------
 // Queue panel & saved playlists
@@ -1758,7 +2192,7 @@ async function showFolder(path, query = '') {
     list.innerHTML = '<div class="empty">Could not read the media folder.</div>';
     return;
   }
-  if (!query) { libPath = data.path; save('lumen.libPath', libPath); }
+  if (!query) { libPath = data.path; if (!S.private) save('lumen.libPath', libPath); }
   // breadcrumbs
   const crumbs = $('libCrumbs');
   crumbs.innerHTML = '';
@@ -1923,7 +2357,7 @@ async function renderLinks() {
     sul.append(li);
   });
   // Recent links: save, remove
-  const recent = load('lumen.streamLinks', []);
+  const recent = recentsVisible() ? load('lumen.streamLinks', []) : [];
   $('streamRecentWrap').hidden = !recent.length;
   const ul = $('streamRecent');
   ul.innerHTML = '';
@@ -1980,7 +2414,7 @@ $('streamGo').onclick = async () => {
   if (!/^[a-z][a-z0-9+.-]*:\/\//i.test(u)) u = 'http://' + u;
   u = directListUrl(u);   // e.g. a GitHub page → the raw list file
   if (!isStreamUrl(u)) return toast('That doesn’t look like a stream link (http, https, rtsp, rtmp, mms, udp, rtp, srt, rist, tcp)', 4500);
-  save('lumen.streamLinks', [u, ...load('lumen.streamLinks', []).filter((x) => x !== u)].slice(0, 10));
+  if (!S.private) save('lumen.streamLinks', [u, ...load('lumen.streamLinks', []).filter((x) => x !== u)].slice(0, 10));
   $('streamDlg').hidden = true;
   const item = { name: $('streamName').value.trim() || savedName(u) || streamName(u), url: u };
   // IPTV list links often have no .m3u ending (e.g. get.php?…&type=m3u_plus): peek at the content first.
@@ -2119,7 +2553,7 @@ function renderUpdate(s) {
     case 'checking': text = 'Checking for updates…'; break;
     case 'up-to-date': text = "You're on the latest version."; cls = 'ok'; break;
     case 'downloading': text = `Downloading version ${s.version}… ${s.percent || 0}%`; break;
-    case 'ready': text = `Version ${s.version} is downloaded. Restart to install it (or it installs when you quit).`; cls = 'ok'; action = 'Restart & update'; break;
+    case 'ready': text = `Version ${s.version} is downloaded. Press Restart & update to install it.`; cls = 'ok'; action = 'Restart & update'; break;
     case 'available': text = `Version ${s.version} is available.` + (manual ? ' This copy can’t update itself, so download the new version.' : ''); cls = 'ok'; action = 'Download'; break;
     case 'error': text = `Couldn’t check for updates: ${s.message}`; cls = 'err'; break;
     default: if (!updPackaged) text = 'Updates are checked in installed builds, not when running from source.';
@@ -2157,7 +2591,7 @@ if (!upd) {
 }
 
 window.__lumenBack = () => {
-  for (const id of ['help', 'streamDlg', 'serverDlg', 'library', 'panel', 'queue', 'endCard']) {
+  for (const id of ['pinDlg', 'help', 'streamDlg', 'serverDlg', 'library', 'panel', 'queue', 'endCard']) {
     if (!$(id).hidden) {
       $(id).hidden = true; syncPlaylistButtons();
       if (id === 'endCard') goHome();
@@ -2203,6 +2637,11 @@ function cmdCatalog(q) {
     add('This video', $('stats').hidden ? 'Show playback details' : 'Hide playback details', '', 'I', () => toggleStats(), { top: true });
     add('This video', $('cmpBtn').classList.contains('on') ? 'Stop comparing' : 'Compare original and enhanced', '', 'C', () => $('cmpBtn').click(), { top: true });
     add('This video', xr.active ? 'Exit VR headset' : 'Enter VR headset', '', 'V', toggleVR, { top: true });
+    if (audioTracks().length > 1 || tracks.list.length) add('This video', 'Subtitles and audio…', trackSummary(), 'X', () => openCmd('track '), { top: true, keep: true });
+    add('Track', 'Subtitles: off', sel(!tracks.sel), '', () => selectSubs(null, true));
+    for (const t of tracks.list) if (t.text !== false) add('Track', 'Subtitles: ' + t.label, sel(tracks.sel === t), '', () => selectSubs(t, true));
+    add('Track', 'Subtitles: open a file', '.srt .vtt .ass', '', pickSubFile);
+    if (audioTracks().length > 1) for (const t of audioTracks()) add('Track', 'Audio: ' + audioLabel(t), sel(t.index === cur.info.audio), '', () => setAudio(t.index));
     add('This video', 'Recenter view', '', 'R', recenter);
     add('This video', 'Fullscreen', '', 'F', toggleFullscreen);
     add('This video', 'Back to start', '', 'Backspace', goHome, { top: true });
@@ -2225,10 +2664,13 @@ function cmdCatalog(q) {
   add('Open', 'Playlists', '', '', () => { toggleQueue(true); showQueueTab('lists'); }, { top: !playing });
   add('Open', 'Load an AI upscaling model', 'ONNX', '', browseModel);
   add('App', 'Settings', '', 'S', () => { $('panel').hidden = false; }, { top: !playing });
+  add('App', S.private ? 'Turn off private mode' : 'Turn on private mode', S.private ? '' : 'save nothing I watch', '', () => setPrivate(!S.private), { top: !playing || S.private });
+  if (S.recents === 'lock') add('App', lockOpen ? 'Lock recently played now' : 'Unlock recently played', '', '', () => (lockOpen ? lockNow() : unlockRecents()), { top: !playing });
+  add('App', 'Clear all history', 'recently played, positions, queue', '', () => { $('panel').hidden = false; $('histClear').scrollIntoView({ block: 'center' }); });
   add('App', 'Keyboard shortcuts', '', '?', () => { $('help').hidden = false; });
   if (!$('updSection').hidden) add('App', 'Check for updates', '', '', () => { $('panel').hidden = false; $('updCheckBtn').click(); });
   const pos = load('lumen.positions', {});
-  for (const r of load('lumen.recent', []).filter((r) => (r.path && host) || (r.lib && server) || r.url).slice(0, 40)) {
+  for (const r of visibleRecents().filter((r) => (r.path && host) || (r.lib && server) || r.url).slice(0, 40)) {
     const p = pos[itemKey(r)];
     add('Recently played', r.name, `${orbitKind(r).label} · ${p ? 'at ' + fmt(p) : ago(r.at)}`, '', () => openRecent(r), { top: !playing && L.filter((x) => x.group === 'Recently played').length < 3 });
   }
@@ -2279,7 +2721,7 @@ $('cmdInput').addEventListener('keydown', (e) => {
 });
 $('cmd').onclick = (e) => { if (e.target.id === 'cmd') closeCmd(); };
 window.addEventListener('keydown', (e) => {
-  const typing = e.target.matches('input[type=text], input[type=search], input[type=url], textarea, select');
+  const typing = e.target.matches('input[type=text], input[type=search], input[type=url], input[type=password], textarea, select');
   if ((e.ctrlKey || e.metaKey) && !e.altKey && e.key.toLowerCase() === 'k') { e.preventDefault(); $('cmd').hidden ? openCmd() : closeCmd(); }
   else if (e.key === '/' && !typing && $('cmd').hidden) { e.preventDefault(); openCmd(); }
 }, true);
@@ -2295,3 +2737,13 @@ setInterval(() => {
 }, 150);
 
 window.__lumen = { renderer, ai, F, S, queue, cur, zoomAt, panBy, resetZoom, zoomState: () => ({ zoom, zu, zv, rect: flatRect() }), setFormat, setUpscale, openPayload, addAndPlay, seekTo, loadModel, state: () => ({ yaw, pitch, aiValid, lastScale, time: curTime(), total: totalTime() }) };
+
+// Desktop: tell the app this start worked, and say so when it had to start without the graphics driver.
+if (host && host.pageReady) {
+  host.pageReady({ gpu: renderer.gl.getParameter(renderer.gl.VERSION) });
+  host.isSafeMode().then((safe) => {
+    if (!safe) return;
+    S.upscale = 'off'; syncUI();                      // not saved: drawing on the CPU is too slow for upscaling
+    toast('Lumen opened without your graphics card because its driver kept failing. Updating the driver should fix it. Playback may be slow.', 9000);
+  });
+}

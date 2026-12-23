@@ -33,6 +33,8 @@
   <symbol id="i-grip" viewBox="0 0 24 24"><circle cx="9" cy="7" r="1.4" fill="currentColor"/><circle cx="15" cy="7" r="1.4" fill="currentColor"/><circle cx="9" cy="12" r="1.4" fill="currentColor"/><circle cx="15" cy="12" r="1.4" fill="currentColor"/><circle cx="9" cy="17" r="1.4" fill="currentColor"/><circle cx="15" cy="17" r="1.4" fill="currentColor"/></symbol>
   <symbol id="i-home" viewBox="0 0 24 24"><path d="M4 11.2 12 4.5l8 6.7V19a1.5 1.5 0 0 1-1.5 1.5H15v-5.5H9v5.5H5.5A1.5 1.5 0 0 1 4 19z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/></symbol>
   <symbol id="i-live" viewBox="0 0 24 24"><circle cx="12" cy="12" r="2.4" fill="currentColor"/><path d="M8.2 8.2a5.4 5.4 0 0 0 0 7.6M15.8 8.2a5.4 5.4 0 0 1 0 7.6M5.4 5.4a9.3 9.3 0 0 0 0 13.2M18.6 5.4a9.3 9.3 0 0 1 0 13.2" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></symbol>
+  <symbol id="i-cc" viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="3" fill="none" stroke="currentColor" stroke-width="1.7"/><path d="M7 11.5h4M13.5 11.5H17M7 15h6.5M16 15h1" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></symbol>
+  <symbol id="i-lock" viewBox="0 0 24 24"><rect x="5" y="10.5" width="14" height="9.5" rx="2.5" fill="none" stroke="currentColor" stroke-width="1.7"/><path d="M8.5 10.5V8a3.5 3.5 0 0 1 7 0v2.5" fill="none" stroke="currentColor" stroke-width="1.7"/></symbol>
   <symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="6.5" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="m20 20-4.2-4.2" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></symbol>
   <symbol id="i-info" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5" fill="none" stroke="currentColor" stroke-width="1.7"/><path d="M12 11v5.5M12 7.6v.4" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></symbol>
   <symbol id="i-close" viewBox="0 0 24 24"><path d="m6 6 12 12M18 6 6 18" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></symbol>
@@ -86,6 +88,7 @@
   </div>
   <div class="below">
     <button id="recentAll" class="link" hidden>All recently played</button>
+    <p class="server-note" id="privNote" hidden></p>
     <p class="server-note" id="serverNote" hidden></p>
   </div>
   <section id="recent" hidden>
@@ -116,6 +119,7 @@
     <span class="badge" id="fmtBadge"></span>
     <span class="badge accent" id="upBadge"></span>
     <button class="badge zoom" id="zoomChip" title="Reset zoom (0)" hidden></button>
+    <button class="privchip" id="privChip" title="Private mode is on: nothing is saved. Click to turn it off." hidden><svg><use href="#i-lock"/></svg><span>Private</span></button>
     <span class="chip" id="serverChip" hidden></span>
     <button id="homeGear" class="icon sm round" title="Settings (S)"><svg><use href="#i-gear"/></svg></button>
   </div>
@@ -124,6 +128,7 @@
 <div id="compass" hidden aria-hidden="true"><svg viewBox="0 0 96 96"><circle cx="48" cy="48" r="40" class="c-ring"/><g id="compassCone"><path d="M48 48 L30 16 A40 40 0 0 1 66 16 Z" class="c-cone"/></g><circle cx="48" cy="48" r="3" class="c-dot"/></svg><span id="compassText">VIEW</span></div>
 
 <div id="stats" hidden></div>
+<div id="subs" aria-live="off" hidden></div>
 
 <footer id="controls">
   <div class="seek">
@@ -134,7 +139,7 @@
     </svg>
     <span class="knob" id="seekKnob"></span>
     <input id="seek" type="range" min="0" max="1000" step="1" value="0" aria-label="Seek">
-    <div class="tip" id="seekTip">0:00</div>
+    <div class="tip" id="seekTip"><div class="shot" id="seekShot" hidden></div><span id="seekTime">0:00</span></div>
   </div>
   <div class="row">
     <div class="grp g-left">
@@ -156,6 +161,10 @@
       <button id="repeatBtn" class="icon sm" title="Repeat: off (T)"><svg><use href="#i-repeat"/></svg></button>
     </div>
     <div class="grp g-right">
+      <div class="pop-wrap">
+        <button id="subBtn" class="icon sm" title="Subtitles and audio (X)"><svg><use href="#i-cc"/></svg></button>
+        <div class="pop tracks" id="subPop" hidden></div>
+      </div>
       <div class="pop-wrap">
         <button id="fmtBtn" class="pill" title="Video format (P)"><svg><use href="#i-sphere"/></svg><span id="fmtLabel">2D</span></button>
         <div class="pop" id="fmtPop" hidden></div>
@@ -278,6 +287,24 @@
     <p class="status" id="aiStatus">No model loaded. Real-ESRGAN / Compact / SPAN models exported to ONNX work.</p>
   </section>
 
+  <section id="privSection">
+    <h3>Privacy</h3>
+    <label class="check"><input type="checkbox" id="privChk"> Private mode: save nothing I watch</label>
+    <label>Recently played
+      <select id="recentsSel">
+        <option value="show">Show it</option>
+        <option value="hide">Hide it</option>
+        <option value="lock">Lock it with a PIN</option>
+      </select>
+    </label>
+    <label class="check"><input type="checkbox" id="homeShotsChk"> Show pictures on the start screen</label>
+    <div class="btns">
+      <button id="lockNow" class="ghost sm" hidden>Lock now</button>
+      <button id="histClear" class="ghost sm">Clear all history</button>
+    </div>
+    <p class="status">The PIN keeps people from seeing your list in the app. It doesn't encrypt anything on this device.</p>
+  </section>
+
   <section id="serverRow" hidden>
     <h3>Server</h3>
     <p class="status" id="serverStatus"></p>
@@ -316,6 +343,14 @@
       <select id="slowSoundSel">
         <option value="pitch">Normal voice pitch (can sound warbly when slow)</option>
         <option value="smooth">Smooth, like slow motion (voices deeper)</option>
+      </select>
+    </label>
+    <label>Subtitle size
+      <select id="subSizeSel">
+        <option value="0.75">Small</option>
+        <option value="1">Normal</option>
+        <option value="1.35">Large</option>
+        <option value="1.8">Very large</option>
       </select>
     </label>
   </section>
@@ -358,6 +393,7 @@
       <dt><kbd>+</kbd> <kbd>−</kbd> · <kbd>0</kbd></dt><dd>Zoom in / out · reset zoom</dd>
       <dt><kbd>Shift</kbd>+arrows</dt><dd>Move around while zoomed</dd>
       <dt><kbd>[</kbd> <kbd>]</kbd></dt><dd>Playback speed</dd>
+      <dt><kbd>X</kbd> · <kbd>A</kbd></dt><dd>Next subtitles · next audio track</dd>
       <dt><kbd>I</kbd> · <kbd>S</kbd></dt><dd>Stats · settings</dd>
       <dt>In headset</dt><dd>Trigger = play/pause · grip = recenter</dd>
     </dl>
@@ -436,6 +472,16 @@
   </div>
 </div>
 
+<div id="pinDlg" class="dlg" hidden>
+  <form class="help-card" id="pinForm" autocomplete="off">
+    <div class="panel-head"><h2 id="pinTitle">Enter your PIN</h2></div>
+    <p class="lede-sm" id="pinText"></p>
+    <input id="pinInput" class="q-input" type="password" inputmode="numeric" autocomplete="off" maxlength="8" aria-label="PIN">
+    <p class="lede-sm pin-msg" id="pinMsg" role="alert"></p>
+    <div class="btns"><button type="submit" id="pinOk" class="primary sm">OK</button><button type="button" id="pinCancel" class="ghost sm">Cancel</button><span class="spacer"></span><button type="button" id="pinForgot" class="link" hidden>Forgot PIN</button></div>
+  </form>
+</div>
+
 <div id="serverDlg" hidden>
   <div class="help-card">
     <div class="panel-head"><h2>Connect to your Lumen server</h2></div>
@@ -450,6 +496,7 @@
 <div id="toast" role="status" aria-live="polite"></div>
 <input type="file" id="fileInput" accept="video/*,.mkv,.mov,.m4v,.webm,.avi,.wmv,.flv,.ts,.m2ts,.mpg,.mpeg,.m3u,.m3u8,.pls,.xspf,.asx,.wax,.wvx" multiple hidden>
 <input type="file" id="modelInput" accept=".onnx" hidden>
+<input type="file" id="subInput" accept=".srt,.vtt,.ass,.ssa" hidden>
 <script type="module" src="app.js"></script>
 </body>
 </html>

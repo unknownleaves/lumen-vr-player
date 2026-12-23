@@ -190,10 +190,28 @@ jobs:
           name: lumen-vr-player-android
           path: dist/*.apk
 
+  # Install the new build on a real Windows machine and make sure it opens (also minimised, and after an update).
+  windows-check:
+    needs: [plan, build]
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: lumen-vr-player-windows-latest
+          path: dist
+      - shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $setup = Get-ChildItem dist -Filter '*Setup*.exe' -Recurse | Select-Object -First 1
+          ./test/windows-check.ps1 -Installer $setup.FullName
+
   release:
-    needs: [plan, build, android]
-    # Publish when the desktop builds succeed, even if the Android build was skipped or failed.
-    if: always() && needs.plan.outputs.release == 'true' && needs.build.result == 'success'
+    needs: [plan, build, android, windows-check]
+    # Publish when the desktop builds succeed and the Windows app opens, even if the Android build was skipped or failed.
+    if: always() && needs.plan.outputs.release == 'true' && needs.build.result == 'success' && needs.windows-check.result == 'success'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/download-artifact@v4

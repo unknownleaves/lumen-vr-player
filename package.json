@@ -4,8 +4,8 @@
   "version": "2.0.0",
   "description": "Cross-platform 2D/3D/180\u00b0/360\u00b0 VR video player with real-time GPU upscaling and AI super-resolution.",
   "main": "main.js",
-  "author": "Lumen VR Player contributors",
-  "license": "MIT",
+  "author": "unknownleaves",
+  "license": "SEE LICENSE IN LICENSE",
   "homepage": "https://github.com/unknownleaves/lumen-vr-player",
   "repository": {
     "type": "git",

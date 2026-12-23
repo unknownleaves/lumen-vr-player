@@ -10,7 +10,7 @@ A desktop video player for **Windows, macOS, Linux and Debian/Ubuntu** that play
 |---|---|
 | **Files** | Any common video: MP4, MKV, AVI, WMV, MOV, WebM, MPEG-TS/M2TS, MPG/VOB, FLV, 3GP… with any codec (H.264, HEVC, AV1, VP9, MPEG-2, DivX/Xvid, WMV, VC-1…) and audio (AAC, AC3, E-AC3, DTS, FLAC…). Files the browser engine can't play are converted on the fly by FFmpeg. |
 | **Live streams** | **Open stream link**: HLS `.m3u8`, MPEG-DASH `.mpd`, MPEG-TS / Icecast over HTTP, RTSP cameras, RTMP (`rtmp`, `rtmps`, `rtmpt`, `rtmpts`), MMS (`mms`, `mmsh`, `mmst`), UDP / RTP / SRTP multicast, SRT, RIST, TCP. **Channel lists** (M3U/M3U8, PLS, XSPF, ASX/WAX/WVX) open as a channel browser (groups, search, Next/Previous switches channels). **Saved links** with names: open, rename, delete. Live channels show ● LIVE |
-| **IPTV** | A section for all your channels (**IPTV** on the start screen, or `G`). Channel lists you open from a link or an `.m3u` file are kept there, with categories, search and favorites. While a channel plays, `N` and `B` change channel and `G` brings the list back. Three ready-made lists of free channels (USA TV, Movies, Kids) are one click away |
+| **IPTV** | A section for all your channels (**Live TV** in the menu, or `G`). Channel lists you open from a link or an `.m3u` file are kept there, with categories, search and favorites. While a channel plays, `N` and `B` change channel and `G` brings the list back. Three ready-made lists of free channels (USA TV, Movies, Kids) are one click away |
 | **Playlists** | Queue with next / previous, **repeat one**, **repeat all**, **shuffle**, drag-to-reorder · saved, named playlists (on the server they're shared between all your devices) · play / shuffle / queue a whole folder |
 | **VR formats** | 2D · 3D side-by-side / top-bottom (full or half) · 360° mono/stereo · VR180 (equirect) · 180° fisheye. Detected from filename tags or the video's own VR metadata |
 | **VR** | Look-around on a monitor (drag / wheel) · red-cyan anaglyph · real headsets via **WebXR / OpenXR** (SteamVR, Meta Quest Link & Air Link, Windows Mixed Reality, Pico Connect, Varjo…) · 3D movies on a virtual cinema screen |
@@ -90,11 +90,11 @@ docker run -d --name lumen-vr-player -p 8095:8080 -p 8445:8443 \
 
 ## Screenshots
 
-| Start screen: your recent videos in orbit | Command bar (Ctrl+K) |
+| Home | Player with scenes |
 |---|---|
-| <img src="docs/screenshot-home.png" width="420"> | <img src="docs/screenshot-commands.png" width="420"> |
-| **Settings** | **A/B compare (original \| enhanced)** |
-| <img src="docs/screenshot-settings.png" width="420"> | <img src="docs/screenshot-compare.png" width="420"> |
+| <img src="docs/screenshot-home.png" width="420"> | <img src="docs/screenshot-player.png" width="420"> |
+| **Search and commands (Ctrl+K)** | **Settings** |
+| <img src="docs/screenshot-commands.png" width="420"> | <img src="docs/screenshot-settings.png" width="420"> |
 
 ### New in 1.9
 
@@ -104,13 +104,15 @@ docker run -d --name lumen-vr-player -p 8095:8080 -p 8445:8443 \
 - **Private mode** saves nothing you watch. **Recently played** can also be hidden or locked with a PIN, and **Clear all history** wipes it (Settings → Privacy). The PIN hides the list; it doesn't encrypt files on the device.
 - **Opens reliably on Windows.** Clicking the icon brings back a minimised window, updates install only when you press *Restart & update*, and if the graphics driver keeps failing Lumen starts without it. *File → Show Log File* helps when something goes wrong (it never contains video names).
 
-### The Orbital interface (new in 1.8)
+### The Horizon interface (new in 2.0)
 
-- **One continuous space.** The top bar and its search field stay put on every screen; **Resume** flies you into the sphere and the picture opens out of it; the start dock reshapes into the playback dock.
-- **Command bar: Ctrl+K** (or `/`, or the search field). Type to find anything: *format 360*, *boost strong*, *speed 0.5*, a recent video's name, or a library search when connected to a server. Arrow keys and Enter, Esc to close.
-- **Playback details: I** (or the ⓘ button) slides out a strip with source and output size, upscaling, boost, detected format, playback path, frame rate and dropped frames.
-- **View compass** for 360° and 180° video shows which way you're looking.
-- Phones get the same design: a smaller sphere, recent videos as cards and a five-button bar at the bottom.
+- **Home.** The video you were on fills the screen. Everything else sits on a wall that curves around you: watched earlier to the left, new videos on your server and live channels to the right. Turn it with the mouse wheel, `←` `→` or a click; `Enter` plays.
+- **Nothing covers the picture.** The controls sit below it and slide away while you watch. Prefer them on top? **Settings → Playback → Player controls**.
+- **Scenes.** The timeline shows real moments from the video. Chapters stored in the file are used with their names; otherwise Lumen compares pictures from the video to find where scenes change. `PgUp` / `PgDn` jump between them. This happens on your own computer or server and nothing is saved.
+- **Find a line that was said: Ctrl+F.** For videos with subtitles: type a word, see every place it's said marked on the timeline, and press Enter to go there.
+- **Search and commands: Ctrl+K** (or `/`). Type to find anything: *format 360*, *boost strong*, *speed 0.5*, a video or a channel.
+- **Playback details: I**, and a **view compass** for 360° and 180° video.
+- Phones get the same design, with the menu along the bottom.
 
 ## Quick start (run from source)
 
@@ -216,7 +218,7 @@ Ready-made ONNX files from OpenModelDB / Hugging Face also work if they match th
 
 ## Live streams & M3U lists
 
-Click **Open stream link** on the start screen (desktop: **File → Open Stream / M3U Link…**, Ctrl+Shift+O) and paste a link. Give it a name and press **Save link** to keep it. Saved links can be opened, renamed or deleted from the same window, and recent links can be saved or removed. On the server, saved links are shared by all your devices.
+Click **Link** in the menu (desktop: **File → Open Stream / M3U Link…**, Ctrl+Shift+O) and paste a link. Give it a name and press **Save link** to keep it. Saved links can be opened, renamed or deleted from the same window, and recent links can be saved or removed. On the server, saved links are shared by all your devices.
 
 * **A stream:** HLS `.m3u8`, MPEG-DASH `.mpd`, an HTTP MPEG-TS or Icecast stream, an RTSP camera (`rtsp://…`), RTMP (also `rtmps`, `rtmpt`), MMS (`mms://`), UDP/RTP multicast (`udp://@239.0.0.1:1234`), SRT, RIST or TCP. It plays straight away, and live streams show **● LIVE**.
 * **A channel list (M3U / M3U8 / PLS / XSPF / ASX):** including provider links without a `.m3u` ending, such as `get.php?…&type=m3u_plus`. It opens as a channel browser with the list's groups and a search box. Clicking a channel puts its group in the queue, so **Next / Previous** switch channels. **Save as playlist** keeps the list.

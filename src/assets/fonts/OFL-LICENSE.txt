@@ -1,10 +1,8 @@
-# Bundled fonts
+# Bundled font
 
-Lumen bundles the Latin subsets of three variable fonts so the interface looks the same offline. All three are licensed under the SIL Open Font License, Version 1.1.
+Lumen bundles the Latin subsets of the Archivo variable font so the interface looks the same offline. It is licensed under the SIL Open Font License, Version 1.1.
 
-- **Inter**: Copyright 2020 The Inter Project Authors (https://github.com/rsms/inter)
-- **Space Grotesk**: Copyright 2020 The Space Grotesk Project Authors (https://github.com/floriankarsten/space-grotesk)
-- **JetBrains Mono**: Copyright 2020 The JetBrains Mono Project Authors (https://github.com/JetBrains/JetBrainsMono)
+- **Archivo**: Copyright 2020 The Archivo Project Authors (https://github.com/Omnibus-Type/Archivo)
 
 ---
 

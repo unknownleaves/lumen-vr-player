@@ -33,6 +33,7 @@
   <symbol id="i-grip" viewBox="0 0 24 24"><circle cx="9" cy="7" r="1.4" fill="currentColor"/><circle cx="15" cy="7" r="1.4" fill="currentColor"/><circle cx="9" cy="12" r="1.4" fill="currentColor"/><circle cx="15" cy="12" r="1.4" fill="currentColor"/><circle cx="9" cy="17" r="1.4" fill="currentColor"/><circle cx="15" cy="17" r="1.4" fill="currentColor"/></symbol>
   <symbol id="i-home" viewBox="0 0 24 24"><path d="M4 11.2 12 4.5l8 6.7V19a1.5 1.5 0 0 1-1.5 1.5H15v-5.5H9v5.5H5.5A1.5 1.5 0 0 1 4 19z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/></symbol>
   <symbol id="i-live" viewBox="0 0 24 24"><circle cx="12" cy="12" r="2.4" fill="currentColor"/><path d="M8.2 8.2a5.4 5.4 0 0 0 0 7.6M15.8 8.2a5.4 5.4 0 0 1 0 7.6M5.4 5.4a9.3 9.3 0 0 0 0 13.2M18.6 5.4a9.3 9.3 0 0 1 0 13.2" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></symbol>
+  <symbol id="i-left" viewBox="0 0 24 24"><path d="m15 5-7 7 7 7" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
   <symbol id="i-tv" viewBox="0 0 24 24"><rect x="3" y="7" width="18" height="12.5" rx="3" fill="none" stroke="currentColor" stroke-width="1.7"/><path d="m8 3 4 4 4-4" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></symbol>
   <symbol id="i-trash" viewBox="0 0 24 24"><path d="M4.5 7h15M9.5 7V4.5h5V7M6.5 7l.8 12.5h9.4L17.5 7M10.2 10.5v5.5M13.8 10.5v5.5" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></symbol>
   <symbol id="i-star" viewBox="0 0 24 24"><path d="m12 3.6 2.6 5.3 5.8.8-4.2 4.1 1 5.8-5.2-2.7-5.2 2.7 1-5.8-4.2-4.1 5.8-.8z" fill="var(--star, none)" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/></symbol>
@@ -61,71 +62,55 @@
 <div id="compareLabels" hidden><span>Original</span><span>Enhanced</span></div>
 
 <section id="empty">
-  <div class="orbit-stage" id="orbitStage">
-    <svg class="orbit-art" viewBox="0 0 1200 560" preserveAspectRatio="xMidYMid meet" aria-hidden="true">
-      <ellipse class="ring ring-outer" cx="600" cy="280" rx="570" ry="200"/>
-      <ellipse class="ring ring-inner" cx="600" cy="280" rx="440" ry="150"/>
-      <g class="globe">
-        <circle cx="600" cy="280" r="210" class="g-edge"/>
-        <ellipse cx="600" cy="280" rx="210" ry="64" class="g-line a"/>
-        <ellipse cx="600" cy="280" rx="210" ry="138" class="g-line b"/>
-        <ellipse cx="600" cy="280" rx="74" ry="210" class="g-line a"/>
-        <ellipse cx="600" cy="280" rx="148" ry="210" class="g-line b"/>
-        <path d="M390 280h420" class="g-line a"/>
-      </g>
-      <circle cx="1170" cy="280" r="4" class="dot c"/><circle cx="30" cy="280" r="3" class="dot v"/>
-    </svg>
-    <div class="core">
-      <button id="resumeBtn" class="resume" hidden>
-        <small>Continue<span id="resumeTime"></span></small>
-        <b id="resumeName"></b>
-        <span class="resume-go"><svg><use href="#i-play"/></svg>Resume</span>
-      </button>
-      <div class="core-idle" id="coreIdle">
-        <small>Lumen VR Player</small>
-        <b>Drop a video anywhere</b>
-        <span class="core-sub">MP4, MKV, AVI and more · 2D, 3D, 180° and 360°</span>
-      </div>
+  <div class="back" id="backA" aria-hidden="true"></div>
+  <div class="back" id="backB" aria-hidden="true"></div>
+  <div class="shade"></div>
+  <main class="hero">
+    <p id="heroWhen"></p>
+    <h1 id="heroTitle" data-size="xl">Drop a video anywhere</h1>
+    <p id="heroMeta"></p>
+    <div class="hero-btns">
+      <button id="heroGo" class="primary"><svg><use href="#i-play"/></svg><span>Open videos</span></button>
+      <button id="heroVR" class="ghost" hidden>Watch in headset</button>
+      <button id="heroAgain" class="ghost" hidden>Start over</button>
+      <button id="heroDrop" class="link" hidden>Remove from this list</button>
     </div>
-    <ul id="orbitList" aria-label="Recently played"></ul>
-  </div>
-  <div class="below">
-    <button id="recentAll" class="link" hidden>All recently played</button>
     <p class="server-note" id="privNote" hidden></p>
     <p class="server-note" id="serverNote" hidden></p>
-  </div>
+  </main>
+  <div id="wall" role="group" aria-label="Your videos and channels"></div>
+  <div class="home-foot"><button id="recentAll" class="link" hidden>All recently played</button><span class="spacer"></span><p class="statusline" id="statusLine"></p></div>
   <section id="recent" hidden>
     <div class="recent-card">
       <div class="recent-head"><h2>Recently played</h2><span class="spacer"></span><button id="recentClear" class="link">Clear</button><button id="recentClose" class="icon sm" title="Close"><svg><use href="#i-close"/></svg></button></div>
       <ul id="recentList"></ul>
     </div>
   </section>
-  <nav class="dock home-dock" aria-label="Open">
-    <button id="openBtn" class="dk on"><svg><use href="#i-open"/></svg><span>Open videos</span></button>
-    <button id="tvHome" class="dk"><svg><use href="#i-tv"/></svg><span>IPTV</span></button>
-    <button id="streamBtn" class="dk"><svg><use href="#i-live"/></svg><span>Stream link</span></button>
-    <button id="serverBtn" class="dk" hidden><svg><use href="#i-sphere"/></svg><span>Server</span></button>
-    <button id="homeLists" class="dk"><svg><use href="#i-list"/></svg><span>Playlists</span></button>
-    <button id="emptyModelBtn" class="dk"><svg class="vi"><use href="#i-spark"/></svg><span>AI model</span></button>
-  </nav>
-  <p class="statusline" id="statusLine"></p>
-  <p class="hint">Drop a file anywhere · <kbd>O</kbd> open · <kbd>Ctrl K</kbd> commands · <kbd>?</kbd> shortcuts</p>
 </section>
+
+<nav id="nav" aria-label="Lumen">
+  <button id="navHome" class="on"><svg><use href="#i-home"/></svg><span>Home</span></button>
+  <button id="openBtn"><svg><use href="#i-open"/></svg><span>Open</span></button>
+  <button id="tvHome"><svg><use href="#i-tv"/></svg><span>Live TV</span></button>
+  <button id="homeLists"><svg><use href="#i-list"/></svg><span>Playlists</span></button>
+  <button id="streamBtn"><svg><use href="#i-live"/></svg><span>Link</span></button>
+  <button id="serverBtn" hidden><svg><use href="#i-sphere"/></svg><span>Server</span></button>
+</nav>
 
 <header id="top">
   <div class="title-wrap">
-    <button id="homeBtn" class="icon sm home" title="Home: choose another video (Backspace)"><svg><use href="#i-home"/></svg></button>
-    <span class="logo"><svg class="logo-mark"><use href="#i-sphere"/></svg><span class="wordmark">LUMEN</span></span>
+    <button id="homeBtn" class="icon sm home" title="Home: choose another video (Backspace)"><svg><use href="#i-left"/></svg></button>
+    <span class="logo"><span class="wordmark">Lumen</span></span>
     <div class="title" id="title"></div>
   </div>
-  <button id="cmdBtn" class="cmd-btn" title="Commands (Ctrl K)"><svg><use href="#i-search"/></svg><span class="cmd-ph">Search videos, channels or type a command</span><kbd>Ctrl K</kbd></button>
   <div class="badges">
     <span class="badge" id="fmtBadge"></span>
     <span class="badge accent" id="upBadge"></span>
     <button class="badge zoom" id="zoomChip" title="Reset zoom (0)" hidden></button>
     <button class="privchip" id="privChip" title="Private mode is on: nothing is saved. Click to turn it off." hidden><svg><use href="#i-lock"/></svg><span>Private</span></button>
     <span class="chip" id="serverChip" hidden></span>
-    <button id="homeGear" class="icon sm round" title="Settings (S)"><svg><use href="#i-gear"/></svg></button>
+    <button id="cmdBtn" class="cmd-btn" title="Search and commands (Ctrl K)"><svg><use href="#i-search"/></svg><span class="cmd-ph">Search</span></button>
+    <button id="homeGear" class="icon sm" title="Settings (S)"><svg><use href="#i-gear"/></svg></button>
   </div>
 </header>
 
@@ -135,47 +120,48 @@
 <div id="subs" aria-live="off" hidden></div>
 
 <footer id="controls">
-  <div class="seek">
-    <svg class="arc" viewBox="0 0 1200 40" preserveAspectRatio="none" aria-hidden="true">
-      <path class="arc-track" d="M0 34 Q600 0 1200 34"/>
-      <path class="arc-buf" id="buffered" d=""/>
-      <path class="arc-played" id="played" d=""/>
-    </svg>
+  <div class="line">
+    <label class="find" id="findBox" hidden><svg><use href="#i-search"/></svg><span class="sr">Find a line that was said</span><input id="findIn" type="search" autocomplete="off" spellcheck="false" placeholder="Find a line that was said"></label>
+    <span id="findNote"></span><span id="sceneName"></span>
+    <span class="spacer"></span>
+    <div class="time"><span id="cur">0:00</span><span class="sep"> of </span><span id="dur">0:00</span></div>
+  </div>
+  <div class="seek plain">
+    <div id="scenes" aria-hidden="true"></div>
+    <div class="bar"><div id="buffered"></div><div id="played"></div></div>
+    <div id="marks" aria-hidden="true"></div>
     <span class="knob" id="seekKnob"></span>
     <input id="seek" type="range" min="0" max="1000" step="1" value="0" aria-label="Seek">
     <div class="tip" id="seekTip"><div class="shot" id="seekShot" hidden></div><span id="seekTime">0:00</span></div>
   </div>
   <div class="row">
     <div class="grp g-left">
-      <div class="vol">
-        <button id="muteBtn" class="icon sm" title="Mute (M)"><svg><use href="#i-vol"/></svg></button>
-        <input id="volume" type="range" min="0" max="1" step="0.01" value="1" aria-label="Volume">
-      </div>
-      <div class="time"><span id="cur">0:00</span><span class="sep"> / </span><span id="dur">0:00</span></div>
-      <button id="infoBtn" class="icon sm" title="Playback details (I)"><svg><use href="#i-info"/></svg></button>
-      <button id="tvBtn" class="icon sm" title="Channels (G)"><svg><use href="#i-tv"/></svg></button>
-      <button id="queueBtn" class="icon sm" title="Queue &amp; playlists (Q)"><svg><use href="#i-list"/></svg></button>
-    </div>
-    <div class="grp g-mid">
-      <button id="shuffleBtn" class="icon sm" title="Shuffle (H)"><svg><use href="#i-shuffle"/></svg></button>
       <button id="prevBtn" class="icon sm" title="Previous (B)"><svg><use href="#i-prev"/></svg></button>
       <button id="backBtn" class="icon sm" title="Back 10 s (J)"><svg><use href="#i-back"/></svg></button>
       <button id="playBtn" class="icon play" title="Play / Pause (Space)"><svg><use href="#i-play"/></svg></button>
       <button id="fwdBtn" class="icon sm" title="Forward 10 s (L)"><svg><use href="#i-fwd"/></svg></button>
       <button id="nextBtn" class="icon sm" title="Next (N)"><svg><use href="#i-next"/></svg></button>
-      <button id="repeatBtn" class="icon sm" title="Repeat: off (T)"><svg><use href="#i-repeat"/></svg></button>
+      <div class="vol">
+          <button id="muteBtn" class="icon sm" title="Mute (M)"><svg><use href="#i-vol"/></svg></button>
+        <input id="volume" type="range" min="0" max="1" step="0.01" value="1" aria-label="Volume">
+      </div>
     </div>
     <div class="grp g-right">
+      <button id="tvBtn" class="icon sm" title="Channels (G)"><svg><use href="#i-tv"/></svg></button>
+      <button id="queueBtn" class="icon sm" title="Queue &amp; playlists (Q)"><svg><use href="#i-list"/></svg></button>
+      <button id="shuffleBtn" class="icon sm" title="Shuffle (H)"><svg><use href="#i-shuffle"/></svg></button>
+      <button id="repeatBtn" class="icon sm" title="Repeat: off (T)"><svg><use href="#i-repeat"/></svg></button>
+      <button id="infoBtn" class="icon sm" title="Playback details (I)"><svg><use href="#i-info"/></svg></button>
       <div class="pop-wrap">
         <button id="subBtn" class="icon sm" title="Subtitles and audio (X)"><svg><use href="#i-cc"/></svg></button>
         <div class="pop tracks" id="subPop" hidden></div>
       </div>
       <div class="pop-wrap">
-        <button id="fmtBtn" class="pill" title="Video format (P)"><svg><use href="#i-sphere"/></svg><span id="fmtLabel">2D</span></button>
+        <button id="fmtBtn" class="pill" title="Video format (P)"><span id="fmtLabel">2D</span></button>
         <div class="pop" id="fmtPop" hidden></div>
       </div>
       <div class="pop-wrap">
-        <button id="upBtn" class="pill" title="Upscaling (U)"><svg><use href="#i-spark"/></svg><span id="upLabel">GPU</span></button>
+        <button id="upBtn" class="pill" title="Upscaling (U)"><span id="upLabel">GPU</span></button>
         <div class="pop" id="upPop" hidden></div>
       </div>
       <button id="cmpBtn" class="icon sm" title="Compare original / enhanced (C)"><svg><use href="#i-split"/></svg></button>
@@ -333,6 +319,13 @@
 
   <section>
     <h3>Playback</h3>
+    <label>Player controls
+      <select id="deckSel">
+        <option value="below">Below the picture (nothing is covered)</option>
+        <option value="over">Over the bottom of the picture (it never moves)</option>
+      </select>
+    </label>
+    <label class="check"><input type="checkbox" id="scenesChk"> Show scenes on the timeline</label>
     <label>Speed (kept for every video until you change it)
       <select id="speedSel">
         <option value="0.25">0.25×</option>
@@ -385,7 +378,9 @@
       <dt><kbd>M</kbd></dt><dd>Mute</dd>
       <dt><kbd>N</kbd> · <kbd>B</kbd></dt><dd>Next · previous video</dd>
       <dt><kbd>H</kbd> · <kbd>T</kbd></dt><dd>Shuffle · repeat (off → all → one)</dd>
-      <dt><kbd>G</kbd></dt><dd>IPTV channels</dd>
+      <dt><kbd>G</kbd></dt><dd>Live TV</dd>
+      <dt><kbd>PgUp</kbd> <kbd>PgDn</kbd></dt><dd>Previous / next scene</dd>
+      <dt><kbd>Ctrl F</kbd></dt><dd>Find a line that was said</dd>
       <dt><kbd>Q</kbd></dt><dd>Queue &amp; playlists</dd>
       <dt><kbd>F</kbd> / double-click</dt><dd>Fullscreen</dd>
       <dt><kbd>O</kbd></dt><dd>Open videos</dd>
@@ -435,9 +430,9 @@
   </div>
 </aside>
 
-<section id="iptv" aria-label="IPTV" hidden>
+<section id="iptv" aria-label="Live TV" hidden>
   <header class="tv-top">
-    <h2><svg><use href="#i-tv"/></svg>IPTV</h2>
+    <h2><svg><use href="#i-tv"/></svg>Live TV</h2>
     <label class="tv-find"><svg><use href="#i-search"/></svg><span class="sr">Search channels</span><input id="tvSearch" type="search" placeholder="Search channels" autocomplete="off" spellcheck="false"></label>
     <button id="tvAdd" class="ghost sm"><svg><use href="#i-plus"/></svg>Add</button>
     <button id="tvClose" class="icon sm" title="Close (Esc)"><svg><use href="#i-close"/></svg></button>

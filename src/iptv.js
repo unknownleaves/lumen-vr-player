@@ -2,6 +2,7 @@
 // The first half is plain data handling (tested in test/iptv.test.mjs); createIptv() below is the screen.
 
 /** Ready-made lists of free, official channels. They live in the repo, so dead channels can be replaced without an app update. */
+import { tintFor } from './home.js';
 const RAW = 'https://raw.githubusercontent.com/unknownleaves/lumen-vr-player/main/iptv/';
 export const STARTERS = [
   { name: 'USA TV', note: 'News, weather and Al Jazeera English', url: RAW + 'usa-tv.m3u' },
@@ -112,6 +113,7 @@ export function createIptv(d) {
     limit = PAGE;
     showAdd(false);
     $('iptv').hidden = false;
+    nav(true);
     render(true);
     await refreshStore();
     if (mine !== seq || !isOpen()) return;
@@ -121,7 +123,8 @@ export function createIptv(d) {
     const now = $('tvGrid').querySelector('.ch.now');
     if (now) now.scrollIntoView({ block: 'center' });
   }
-  function close() { $('iptv').hidden = true; seq++; }
+  const nav = (tv) => { $('tvHome').classList.toggle('on', tv); $('navHome').classList.toggle('on', !tv); };
+  function close() { $('iptv').hidden = true; seq++; nav(false); }
 
   async function commit(next, msg) {
     const before = store;
@@ -135,7 +138,7 @@ export function createIptv(d) {
     if (keep) {
       await refreshStore();
       const r = putList(store, { name, url, items });
-      if (await commit(r.store, r.added ? `Added “${name}” to IPTV` : `Updated “${byName(r)}” in IPTV`)) id = r.id;
+      if (await commit(r.store, r.added ? `Added “${name}” to Live TV` : `Updated “${byName(r)}” in Live TV`)) id = r.id;
     }
     if (!id) {                               // private mode, or it couldn't be saved: still show it
       const t = { id: 'temp:' + newId(), name, items: items.map(slim), from: 'temp' };
@@ -269,7 +272,7 @@ export function createIptv(d) {
       const el = document.createElement('div');
       const fav = isFav(store, c.url);
       el.className = 'ch' + (c.url === now ? ' now' : '');
-      el.innerHTML = `<button class="ch-go"><span class="ch-id">${esc(initials(c.name))}</span><span class="ch-tx"><b>${esc(c.name)}</b><small>${c.url === now ? 'On now' : esc(c.group || 'Live')}</small></span></button>` +
+      el.innerHTML = `<button class="ch-go"><span class="ch-id" style="background:${tintFor(c.name)}">${esc(initials(c.name))}</span><span class="ch-tx"><b>${esc(c.name)}</b><small>${c.url === now ? 'On now' : esc(c.group || 'Live')}</small></span></button>` +
         `<button class="ch-star ${fav ? 'on' : ''}" aria-pressed="${fav}" title="${fav ? 'Remove from favorites' : 'Add to favorites'}"><svg><use href="#i-star"/></svg></button>` +
         (sel === MINE && !q ? '<button class="ch-star ch-del" title="Delete this channel"><svg><use href="#i-close"/></svg></button>' : '');
       el.title = c.name;
@@ -366,5 +369,12 @@ export function createIptv(d) {
     const shown = filterChannels(mergeChannels([itemsOf(byId(FAVS)), everything()]), { q: text });
     return shown.slice(0, max).map((c, i) => ({ name: c.name, group: c.group, run: () => d.play(shown.slice(0, 300).map(({ name, url }) => ({ name, url })), i, 'IPTV') }));
   }
-  return { open, close, isOpen, addList, key, search, refresh: refreshStore };
+  /** Channels for the start screen: favourites first, otherwise the first ones you added. */
+  async function forHome(n) {
+    await refreshStore();
+    const favs = itemsOf(byId(FAVS)).map((c) => ({ ...c, fav: true }));
+    if (favs.length < n) { const s = lists().find((x) => x.url); if (s && !everything().length) await fetchList(s); }
+    return mergeChannels([favs, everything()]).slice(0, n);
+  }
+  return { open, close, isOpen, addList, forHome, key, search, refresh: refreshStore };
 }

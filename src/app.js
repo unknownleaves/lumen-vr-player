@@ -6,7 +6,9 @@ import { analyzeFrame, vote, toLuma, senseSize } from './vrsense.js';
 import { Queue } from './queue.js';
 import { parseSubs, cueAt, languageName } from './subs.js';
 import { parsePlaylist, isHlsPlaylist, groupsOf, looksLikeM3U, looksLikeList, isDashUrl, isStreamUrl, directListUrl, isVideoSitePage } from './m3u.js';
-import { createIptv } from './iptv.js';
+import { createIptv, initials } from './iptv.js';
+import { createHome, prettyName } from './home.js';
+import { sampleTimes, findScenes, toScenes, fromChapters, sceneAt, stepScene, findLines } from './scenes.js';
 import { perspective, multiply, invert, rotX, rotY } from './math.js';
 
 const $ = (id) => document.getElementById(id);
@@ -32,7 +34,7 @@ const canvas = $('stage');
 const DEFAULTS = {
   upscale: 'gpu', scale: 'auto', sharpness: 0.5, boost: 'balanced', desktopStereo: 'left',
   aiApply: 'paused', tile: 256, backend: 'auto', fov: 90, volume: 1, muted: false, lastModel: '', gyro: true, autoVR: true, speed: 1, slowSound: 'pitch', slowTipShown: false,
-  subsOn: false, subLang: '', subSize: 1, audioLang: '', private: false, recents: 'show', pin: null, homeShots: true,
+  subsOn: false, subLang: '', subSize: 1, audioLang: '', private: false, recents: 'show', pin: null, homeShots: true, deck: 'below', scenes: true,
 };
 const S = Object.assign({}, DEFAULTS, load('lumen.settings', {}));
 const F = { projection: 'flat', stereo: 'mono', swap: false };   // current file's format
@@ -271,7 +273,7 @@ async function playItem(item, { autoplay = true, force = null, at = 0, audio = n
   if (isStreamUrl(item.url) && !item.hls) toast('Connecting to stream…', 2500);
   const token = ++cur.token;
   fileName = item.name || 'video';
-  $('title').textContent = fileName;
+  $('title').textContent = isStreamUrl(item.url) ? fileName : prettyName(fileName);
   document.body.classList.add('loaded');
   const info = await prepareItem(item, force, audio);
   if (token !== cur.token) return;                    // another item was chosen meanwhile
@@ -279,6 +281,7 @@ async function playItem(item, { autoplay = true, force = null, at = 0, audio = n
   Object.assign(cur, { item, info, url: info.url, offset: 0, streamed: !!info.streamed, duration: info.live ? 0 : info.duration || 0, retried: !!force, maxWidth: 0, live: !!info.live });
   if (cur.live) at = 0;
   setupTracks(keepView);
+  if (!keepView) clearScenes();
   if (info.mode && info.mode !== 'direct' && !force && !keepView) toast(info.mode === 'transcode' ? `Converting ${info.videoCodec || 'video'} for playback…` : 'Preparing ' + (info.reason || 'video') + '…', 2500);
   if (cur.streamed) cur.offset = at;
   const crossOrigin = /^https?:/i.test(cur.url) && !cur.url.startsWith(location.origin);
@@ -298,6 +301,7 @@ async function playItem(item, { autoplay = true, force = null, at = 0, audio = n
     noteFormat();
     if (!remembered) startSensing(token, info);
     if (autoplay) video.play().catch(() => { /* autoplay may need a click */ });
+    startScenes(token);
   }, { once: true });
   renderQueue();
   saveQueueState();
@@ -505,7 +509,7 @@ function autoScale(inXR) {
   const eyeH = F.stereo === 'tb' ? vh / 2 : vh;
   let r;
   if (inXR) r = 2;
-  else if (F.projection === 'flat') r = flatRect()[2] / eyeW;
+  else if (F.projection === 'flat') r = fitRect()[0] * zoom / eyeW;      // the full window's size, so showing the controls never changes the quality
   else r = (canvas.height / (S.fov * Math.PI / 180)) / (eyeH / Math.PI);  // screen px per radian ÷ source px per radian
   r = Math.max(1, Math.round(r * 4) / 4);
   // With quality boost on, sub-1440p flat video is always rebuilt at 1440p, even on a smaller screen:
@@ -542,8 +546,10 @@ function processFrame(inXR) {
 const ZOOM_MAX = 8;
 let zoom = 1, zu = 0.5, zv = 0.5;
 
-function fitRect() {
-  const cw = canvas.width, ch = canvas.height;
+let deckPx = 0, deckNow = 0;   // height of the controls, and how much of it the picture makes room for right now (CSS px)
+const deckGL = () => Math.round(deckNow * canvas.width / (canvas.clientWidth || 1));
+function fitRect(ch = canvas.height) {
+  const cw = canvas.width;
   const a = eyeAspect(video.videoWidth, video.videoHeight, F.stereo);
   let w = cw, h = cw / a;
   if (h > ch) { h = ch; w = ch * a; }
@@ -551,22 +557,23 @@ function fitRect() {
 }
 
 function flatRect() {
-  const cw = canvas.width, ch = canvas.height;
-  const [bw, bh] = fitRect();
+  const cw = canvas.width, low = deckGL(), ch = canvas.height - low;
+  const [bw, bh] = fitRect(ch);
   const w = bw * zoom, h = bh * zoom;
   let x = cw / 2 - zu * w, y = ch / 2 - zv * h;
   // Keep the picture covering the screen while zoomed (no empty gaps), centred when smaller.
   x = w <= cw ? (cw - w) / 2 : Math.min(0, Math.max(cw - w, x));
   y = h <= ch ? (ch - h) / 2 : Math.min(0, Math.max(ch - h, y));
-  return [Math.round(x), Math.round(y), Math.round(w), Math.round(h)];
+  return [Math.round(x), Math.round(y + low), Math.round(w), Math.round(h)];
 }
 
 function setRectPos(x, y, w, h) {   // store a rect position back as (zu, zv), clamped by flatRect()
   zu = (canvas.width / 2 - x) / w;
-  zv = (canvas.height / 2 - y) / h;
+  const mid = (canvas.height + deckGL()) / 2;
+  zv = (mid - y) / h;
   const [cx, cy] = flatRect();
   zu = (canvas.width / 2 - cx) / w;
-  zv = (canvas.height / 2 - cy) / h;
+  zv = (mid - cy) / h;
 }
 
 /** Zoom by a factor, keeping the video point under (px, py) — CSS pixels — fixed on screen. */
@@ -579,7 +586,7 @@ function zoomAt(factor, px = canvas.clientWidth / 2, py = canvas.clientHeight / 
   const nz = Math.max(1, Math.min(ZOOM_MAX, zoom * factor));
   if (nz === zoom) return;
   zoom = nz;
-  const [bw, bh] = fitRect();
+  const [bw, bh] = fitRect(canvas.height - deckGL());
   const nw = bw * zoom, nh = bh * zoom;
   setRectPos(mx - pu * nw, my - pv * nh, nw, nh);
   if (zoom < 1.01) resetZoom(false);
@@ -682,9 +689,27 @@ function drawDesktop() {
   });
 }
 
+let loopAt = 0;
+/** Slide the picture up while the controls are showing, and back when they hide. */
+function easeDeck(now) {
+  const dt = Math.min(64, now - loopAt); loopAt = now;
+  const c = document.body.classList;
+  const want = S.deck === 'below' && c.contains('loaded') && !c.contains('idle') && innerHeight > 480 ? deckPx : 0;
+  deckNow += (want - deckNow) * (matchMediaCalm.matches ? 1 : 1 - Math.exp(-dt / 70));
+  if (Math.abs(want - deckNow) < 0.5) deckNow = want;
+}
+const matchMediaCalm = matchMedia('(prefers-reduced-motion: reduce)');
+new ResizeObserver(() => { deckPx = $('controls').offsetHeight; syncDeck(); }).observe($('controls'));
+function syncDeck() {
+  const c = document.body.classList;
+  document.documentElement.style.setProperty('--deck', (c.contains('loaded') && !c.contains('idle') ? deckPx : 0) + 'px');
+}
+new MutationObserver(syncDeck).observe(document.body, { attributes: true, attributeFilter: ['class'] });
+
 function loop(now) {
   requestAnimationFrame(loop);
   if (xr.active) return;          // the headset drives its own frame loop
+  easeDeck(now);
   resize();
   processFrame(false);
   drawDesktop();
@@ -816,7 +841,6 @@ async function browseModel() {
 }
 $('modelInput').addEventListener('change', (e) => { loadModelFile(e.target.files[0]); e.target.value = ''; });
 $('modelBrowse').onclick = browseModel;
-$('emptyModelBtn').onclick = browseModel;
 $('modelFolder').onclick = () => (host ? host.openModelsFolder() : toast('Models folder is available in the desktop app'));
 $('modelFolder').hidden = !host;
 
@@ -1062,9 +1086,8 @@ function syncUI() {
   $('fovOut').textContent = S.fov + '°';
   $('fmtLabel').textContent = fmtLabel();
   $('fmtBadge').textContent = video.videoWidth ? `${video.videoWidth}×${video.videoHeight} · ${fmtLabel()}` : '';
-  $('upLabel').textContent = { off: 'Off', gpu: 'GPU', ai: 'AI' }[S.upscale];
-  $('upBtn').classList.toggle('on', S.upscale !== 'off');
-  $('cmpBtn').classList.toggle('on', compare);
+  updateUpLabel();
+    $('cmpBtn').classList.toggle('on', compare);
   $('compareLabels').hidden = !(compare && S.upscale !== 'off');
   document.body.classList.toggle('vr', F.projection !== 'flat');
   video.volume = S.volume; video.muted = S.muted;
@@ -1073,7 +1096,14 @@ function syncUI() {
   updateUpBadge();
 }
 
+function updateUpLabel() {
+  const vh = video.videoHeight, eyeH = F.stereo === 'tb' ? vh / 2 : vh;
+  const out = vh ? Math.round(eyeH * (S.upscale === 'ai' && aiValid ? ai.scale : lastScale || 1)) : 0;
+  $('upLabel').textContent = S.upscale === 'off' ? 'Original' : (S.upscale === 'ai' ? 'AI' : '') + (out ? `${S.upscale === 'ai' ? ' ' : ''}${out}p` : S.upscale === 'ai' ? '' : 'Sharp');
+  $('upBtn').title = `Picture quality (U): ${S.upscale === 'off' ? 'original' : vh ? `${eyeH}p improved to ${out}p` : 'improved'}`;
+}
 function updateUpBadge() {
+  updateUpLabel();
   const s = lastScale || 1;
   $('upBadge').textContent = S.upscale === 'off' ? '' : S.upscale === 'ai'
     ? (aiValid ? `AI ${ai.scale}×` : (ai.ready ? 'AI · GPU preview' : 'AI (no model)'))
@@ -1243,20 +1273,14 @@ function updateTimeline() {
   }
   const d = totalTime();
   const f = d ? Math.min(1, curTime() / d) : 0;
-  setArc('played', f, true);
+  $('played').style.transform = `scaleX(${f})`;
+  $('seekKnob').style.left = f * 100 + '%';
+  markScene();
   if (!seeking) $('seek').value = Math.round(f * 1000);
   if (!seeking) $('cur').textContent = fmt(curTime());
   $('dur').textContent = fmt(d);
-  if (d && video.buffered.length) setArc('buffered', Math.min(1, (cur.offset + video.buffered.end(video.buffered.length - 1)) / d));
+  if (d && video.buffered.length) $('buffered').style.transform = `scaleX(${Math.min(1, (cur.offset + video.buffered.end(video.buffered.length - 1)) / d)})`;
 }
-/** The seek line is a shallow arc, M0 34 Q600 0 1200 34: draw its first part up to fraction f (exact sub-curve). */
-function setArc(id, f, knob = false) {
-  f = Math.max(0, Math.min(1, f || 0));
-  const y = 34 * (1 - 2 * f + 2 * f * f);
-  $(id).setAttribute('d', f > 0 ? `M0 34 Q${600 * f} ${34 - 34 * f} ${1200 * f} ${y}` : '');
-  if (knob) { $('seekKnob').style.left = f * 100 + '%'; $('seekKnob').style.top = (y / 40) * 100 + '%'; }
-}
-
 function renderStats() {
   const o = renderer.output;
   const q = video.getVideoPlaybackQuality ? video.getVideoPlaybackQuality().droppedVideoFrames : 0;
@@ -1383,7 +1407,7 @@ function wake() {
   document.body.classList.remove('idle');
   clearTimeout(idleTimer);
   idleTimer = setTimeout(() => {
-    if (!video.paused && $('panel').hidden && !document.querySelector('#controls:hover')) document.body.classList.add('idle');
+    if (!video.paused && $('panel').hidden && !document.querySelector('#controls:hover') && document.activeElement !== $('findIn')) document.body.classList.add('idle');
   }, 2600);
 }
 window.addEventListener('pointermove', wake);
@@ -1399,6 +1423,7 @@ window.addEventListener('keydown', (e) => {
   const handled = true;
   if (iptv.isOpen() && $('help').hidden && $('pinDlg').hidden && $('streamDlg').hidden) { if (iptv.key(e)) e.preventDefault(); return; }
   const onHome = !document.body.classList.contains('loaded');
+  if (onHome && $('panel').hidden && $('queue').hidden && $('library').hidden && $('streamDlg').hidden && $('recent').hidden && home.key(e)) { e.preventDefault(); return; }
   if (onHome && !['o', 'O', '?', ' ', 'Escape', 'k', 'K', 's', 'S', 'g', 'G'].includes(k)) return;
   switch (k) {
     case ' ': case 'k': case 'K': togglePlay(); break;
@@ -1414,6 +1439,8 @@ window.addEventListener('keydown', (e) => {
     case '+': case '=': if (F.projection === 'flat') zoomAt(1.25); else { S.fov = Math.max(30, S.fov - 5); syncUI(); } break;
     case '-': case '_': if (F.projection === 'flat') zoomAt(0.8); else { S.fov = Math.min(120, S.fov + 5); syncUI(); } break;
     case '0': resetZoom(); break;
+    case 'PageDown': goScene(1); break;
+    case 'PageUp': goScene(-1); break;
     case 'n': case 'N': playNext(false); break;
     case 'b': case 'B': playPrev(); break;
     case 'h': case 'H': $('shuffleBtn').click(); break;
@@ -1492,6 +1519,8 @@ function savePosition() {
   const keys = Object.keys(pos);
   if (keys.length > 200) delete pos[keys[0]];
   save('lumen.positions', pos);
+  const durs = load('lumen.durations', {});
+  if (Math.round(d) !== durs[k]) { durs[k] = Math.round(d); const dk = Object.keys(durs); if (dk.length > 200) delete durs[dk[0]]; save('lumen.durations', durs); }
 }
 setInterval(() => { if (!video.paused) savePosition(); }, 5000);
 video.addEventListener('pause', savePosition);
@@ -1506,33 +1535,64 @@ const ago = (ms) => {
   return d === 1 ? 'yesterday' : d + ' days ago';
 };
 
+const isChannel = (r) => !!r.url && !r.lib && !r.path && !/\.(mp4|mkv|webm|mov|m4v|avi)(\?|$)/i.test(r.url);
+const kindWords = (r) => { const k = orbitKind(r).label; return /^(180|360|3D)/.test(k) ? k : ''; };
+let homeNew = [], homeLive = [];                      // new videos on the server, and channels, once they are known
+const home = createHome({
+  $, esc, letters: initials,
+  shot: async (e, w) => {
+    if (!S.homeShots || !e.item || e.hidden) return null;
+    return (e.at > 0 && await getShot(e.item, e.at, w)) || getShot(e.item, -1, w);
+  },
+  paint: (el, url, e) => paintShot(el, url, e.item.fmt || (e.item === cur.item ? F : detectFormat(e.item.name || '', 0, 0))),
+  open: () => openDialog(false),
+  openLabel: () => (server ? 'Browse library' : 'Open videos'),
+  headset: () => !$('vrBtn').disabled,
+  enterVR: () => { if (!xr.active) toggleVR(); },
+});
+
 function renderHome() {
-  // Resume the video that's loaded right now
   const hasCurrent = !!(cur.item && video.getAttribute('src'));
-  $('resumeBtn').hidden = !hasCurrent;
-  document.body.classList.toggle('has-resume', hasCurrent);
-  if (hasCurrent) {
-    $('resumeName').textContent = recentsVisible() ? cur.item.name : 'Paused video';
-    $('resumeTime').textContent = totalTime() ? `${fmt(curTime())} / ${fmt(totalTime())}` : '';
-  }
   // Recently played (that this device can reopen)
   const canReopen = (r) => (r.path && host) || (r.lib && server) || r.url;
   const list = visibleRecents().filter(canReopen).filter((r) => !hasCurrent || itemKey(r) !== itemKey(cur.item));
-  const pos = load('lumen.positions', {});
-  const ol = $('orbitList');
-  ol.innerHTML = '';
-  list.slice(0, 5).forEach((r, n) => {
-    const li = document.createElement('li');
-    const p = pos[itemKey(r)];
-    const k = orbitKind(r);
-    li.innerHTML = `<button class="orb ${k.cls}"><span class="nm">${esc(r.name)}</span><span class="meta">${esc(k.label)} · ${p ? 'at ' + fmt(p) : ago(r.at)}</span></button>`;
-    li.firstChild.title = r.name;
-    li.firstChild.onclick = () => openRecent(r);
-    ol.append(li);
-    if (S.homeShots && n < 4) addCardShot(li.firstChild, r, p);
+  const pos = load('lumen.positions', {}), durs = load('lumen.durations', {});
+  const left = (t, d) => { const m = Math.round((d - t) / 60); return m < 1 ? 'Less than a minute left' : m < 60 ? `${m} min left` : `${Math.floor(m / 60)} h ${m % 60} min left`; };
+  const words = (...l) => l.filter(Boolean).join('. ') + (l.some(Boolean) ? '.' : '');
+  const entries = list.slice(0, 7).map((r) => {
+    const k = itemKey(r), p = pos[k] || 0, d = durs[k] || 0, live = isChannel(r);
+    return {
+      key: k, kind: live ? 'live' : 'seen', item: r, at: p, title: live ? r.name : prettyName(r.name),
+      when: live ? `Live channel, watched ${ago(r.at)}` : p ? `Stopped at ${fmt(p)}, ${ago(r.at)}` : `Watched ${ago(r.at)}`,
+      meta: live ? '' : words(p && d ? left(p, d) : '', kindWords(r)), tag: live ? 'Live' : p && d ? left(p, d).replace('Less than a minute', '<1 min') : kindWords(r),
+      act: live ? 'Watch live' : p ? 'Resume' : 'Play', done: p && d ? p / d : 0,
+      run: () => openRecent(r), restart: p ? () => { forgetPosition(k); openRecent(r); } : null,
+      remove: () => { save('lumen.recent', load('lumen.recent', []).filter((x) => itemKey(x) !== k)); renderHome(); toast('Removed from this list'); },
+    };
+  }).reverse();
+  if (hasCurrent) {
+    const t = curTime(), d = totalTime(), live = isLive(), hidden = !recentsVisible();
+    entries.push({
+      key: itemKey(cur.item), kind: 'now', item: live ? null : cur.item, at: Math.round(t), hidden, title: hidden ? 'Paused video' : live ? cur.item.name : prettyName(cur.item.name),
+      when: live ? 'Live channel, paused' : `Paused at ${fmt(t)}`, meta: words(d ? left(t, d) : '', F.projection !== 'flat' || F.stereo !== 'mono' ? fmtLabel() : ''),
+      tag: d ? left(t, d).replace('Less than a minute', '<1 min') : live ? 'Live' : '', act: live ? 'Watch live' : 'Resume', done: d ? t / d : 0,
+      run: resumePlayer, restart: live ? null : () => { seekTo(0); resumePlayer(); },
+    });
+  }
+  const seen = new Set(entries.map((e) => e.key));
+  for (const v of homeNew) {
+    if (seen.has(v.path)) continue;
+    const r = { name: v.name, lib: v.path };
+    entries.push({ key: v.path, kind: 'new', item: r, at: -1, title: prettyName(v.name), when: v.mtime ? `Added ${ago(v.mtime)}` : 'On your server', meta: words(kindWords(r)), tag: 'New', act: 'Play', run: () => openRecent(r) });
+  }
+  homeLive.forEach((c, i) => {
+    if (seen.has(c.url)) return;
+    entries.push({ key: c.url, kind: 'live', title: c.name, when: c.fav ? 'Live, one of your favorites' : 'Live channel', meta: c.group ? words(c.group) : '', tag: 'Live', act: 'Watch live',
+      run: () => { queue.replace(homeLive.map(({ name, url }) => ({ name, url })), 'Live TV'); if (queue.shuffle) queue.setShuffle(false); playIndex(i); } });
   });
+  home.set(entries);
   renderPrivacy();
-  $('recentAll').hidden = list.length <= 5;
+  $('recentAll').hidden = list.length < 4;
   $('recentAll').textContent = `All recently played (${list.length})`;
   renderStatusLine();
   const ul = $('recentList');
@@ -1545,6 +1605,19 @@ function renderHome() {
     ul.append(li);
   }
 }
+function forgetPosition(k) { const pos = load('lumen.positions', {}); delete pos[k]; save('lumen.positions', pos); }
+/** New videos on the server and your channels arrive a moment later and join the wall. */
+async function fillHome() {
+  try {
+    if (server) {
+      const r = await (await fetch(apiUrl('/api/library?recent=1'), { cache: 'no-store' })).json();
+      const month = Date.now() - 45 * 864e5;
+      homeNew = (r.videos || []).filter((v) => v.mtime > month).sort((a, b) => b.mtime - a.mtime).slice(0, 5);
+    }
+  } catch { /* the wall works without them */ }
+  try { homeLive = await iptv.forHome(6); } catch { homeLive = []; }
+  if (!document.body.classList.contains('loaded')) renderHome();
+}
 
 function orbitKind(r) {
   if (r.url && !/\.(mp4|mkv|webm|mov|m4v|avi)(\?|$)/i.test(r.url)) return { cls: '', label: 'Stream' };
@@ -1555,12 +1628,10 @@ function orbitKind(r) {
   return { cls: st ? 'k-vr3d' : '', label: st ? '3D' : (r.name.split('.').pop() || 'video').slice(0, 5) };
 }
 function renderStatusLine() {
-  const parts = [...(S.private ? ['Private mode'] : []), `Upscale ${S.upscale}`, `Boost ${S.boost}`, `Auto-detect ${S.autoVR ? 'on' : 'off'}`];
   const srv = serverLabel();
-  if (srv) parts.push('Server ' + srv);
-  $('statusLine').textContent = parts.join(' · ');
+  $('statusLine').textContent = [S.private ? 'Private mode is on' : '', 'Scroll or use the arrow keys to look around'].filter(Boolean).join('. ');
   $('serverChip').hidden = !srv;
-  $('serverChip').textContent = srv ? srv.toUpperCase() : '';
+  $('serverChip').textContent = srv;
 }
 function serverLabel() {
   try {
@@ -1588,7 +1659,9 @@ function goHome() {
   closePops();
   if (xr.active) xr.exit();
   document.body.classList.remove('loaded', 'idle');
+  home.reset();
   renderHome();
+  fillHome();
 }
 
 function resumePlayer() {
@@ -1603,11 +1676,11 @@ $('homeBtn2').onclick = goHome;
 $('endHome').onclick = () => { hideEndCard(); goHome(); };
 $('endReplay').onclick = () => { hideEndCard(); seekTo(0); video.play().catch(() => {}); };
 $('endOpen').onclick = () => { hideEndCard(); goHome(); openDialog(false); };
-$('resumeBtn').onclick = resumePlayer;
-$('recentClear').onclick = () => { save('lumen.recent', []); save('lumen.positions', {}); $('recent').hidden = true; renderHome(); };
+$('recentClear').onclick = () => { save('lumen.recent', []); save('lumen.positions', {}); save('lumen.durations', {}); $('recent').hidden = true; renderHome(); };
 $('recentAll').onclick = () => { $('recent').hidden = false; };
 $('recentClose').onclick = () => { $('recent').hidden = true; };
 $('recent').onclick = (e) => { if (e.target.id === 'recent') $('recent').hidden = true; };
+$('navHome').onclick = () => { iptv.close(); $('panel').hidden = true; toggleQueue(false); };
 $('homeLists').onclick = () => { toggleQueue(true); showQueueTab('lists'); };
 $('cmdBtn').onclick = () => openCmd();
 
@@ -1618,6 +1691,17 @@ const SHOTS_MAX = 160;
 async function getShot(item, t, w) {
   const key = `${itemKey(item)}|${t}|${w}`;
   if (shots.has(key)) return shots.get(key);
+  const blob = await shotBlob(item, t, w);
+  const url = blob ? URL.createObjectURL(blob) : null;
+  shots.set(key, url);
+  if (shots.size > SHOTS_MAX) {
+    const [k, u] = shots.entries().next().value;
+    shots.delete(k);
+    if (u) URL.revokeObjectURL(u);
+  }
+  return url;
+}
+async function shotBlob(item, t, w) {
   let blob = null;
   try {
     if (host && host.thumbnail && item.path) {
@@ -1629,18 +1713,12 @@ async function getShot(item, t, w) {
     }
     if (!blob && t >= 0 && item === cur.item && !cur.streamed && !cur.live) blob = await grabShot(t, w);
   } catch { /* no picture for this one */ }
-  const url = blob ? URL.createObjectURL(blob) : null;
-  shots.set(key, url);
-  if (shots.size > SHOTS_MAX) {
-    const [k, u] = shots.entries().next().value;
-    shots.delete(k);
-    if (u) URL.revokeObjectURL(u);
-  }
-  return url;
+  return blob;
 }
 /** Files opened straight from this device (phones, browsers): read the picture with a hidden copy of the video. */
-let grab = null;
-async function grabShot(t, w) {
+let grab = null, grabLine = Promise.resolve();
+function grabShot(t, w) { const p = grabLine.then(() => grabNow(t, w)); grabLine = p.catch(() => {}); return p; }   // one at a time
+async function grabNow(t, w) {
   if (!grab || grab.src !== cur.url) {
     dropGrab();
     const v = Object.assign(document.createElement('video'), { muted: true, preload: 'auto', playsInline: true });
@@ -1667,11 +1745,12 @@ function paintShot(el, url, f) {
   el.style.backgroundPosition = f.stereo === 'sbs' ? '0 50%' : f.stereo === 'tb' ? '50% 0' : 'center';
 }
 
+const hasPictures = () => totalTime() > 0 && !!cur.item && !cur.live && !!((host && cur.item.path) || (server && cur.item.lib) || (!cur.streamed && cur.item.file));
 const seekShot = { want: null, busy: false };
 function showSeekTip(f) {
   const d = totalTime(), tip = $('seekTip');
   $('seekTime').textContent = fmt(f * d);
-  const canShow = d > 0 && !!cur.item && !cur.live && !!((host && cur.item.path) || (server && cur.item.lib) || (!cur.streamed && cur.item.file));
+  const canShow = hasPictures();
   const box = $('seekShot');
   const half = canShow ? 112 : 30, W = tip.parentElement.clientWidth;
   tip.style.left = Math.max(half, Math.min(W - half, f * W)) + 'px';   // keep the picture on screen at both ends
@@ -1701,15 +1780,146 @@ async function pumpSeekShot() {
   } finally { seekShot.busy = false; }
 }
 
-async function addCardShot(btn, r, pos) {
-  const url = await getShot(r, pos || -1, 480);
-  if (!url || !btn.isConnected) return;
-  const el = document.createElement('span');
-  el.className = 'orb-shot';
-  paintShot(el, url, r.fmt || detectFormat(r.name || '', 0, 0));
-  btn.classList.add('has-shot');
-  btn.prepend(el);
+// ------------------------------------------------------------------------------------------------
+// Scenes: the timeline shows real moments. Chapters in the file are used when there are any; otherwise a few
+// pictures are compared to find where the video changes. Everything stays in memory and is gone with the video.
+const strip = { list: [], urls: [], on: -1 };
+function clearScenes() {
+  for (const u of strip.urls) URL.revokeObjectURL(u);
+  Object.assign(strip, { list: [], urls: [], on: -1 });
+  $('scenes').replaceChildren(); $('marks').replaceChildren(); $('sceneName').textContent = '';
+  document.querySelector('.seek').classList.add('plain');
+  $('findIn').value = ''; $('findNote').textContent = ''; find.hits = [];
 }
+/** Shrink a picture to 12×8 colours, enough to tell scenes apart. Only the left eye of 3D videos. */
+async function pictureSig(blob) {
+  const bmp = await createImageBitmap(blob);
+  const c = new OffscreenCanvas(12, 8), g = c.getContext('2d', { willReadFrequently: true });
+  g.drawImage(bmp, 0, 0, F.stereo === 'sbs' ? bmp.width / 2 : bmp.width, F.stereo === 'tb' ? bmp.height / 2 : bmp.height, 0, 0, 12, 8);
+  bmp.close();
+  const px = g.getImageData(0, 0, 12, 8).data, out = [];
+  for (let i = 0; i < px.length; i += 4) out.push(px[i], px[i + 1], px[i + 2]);
+  return out;
+}
+async function startScenes(token) {
+  if (!S.scenes || !hasPictures()) return;
+  const d = totalTime(), item = cur.item;
+  if (d < 20) return;
+  const live = () => token === cur.token && S.scenes;
+  const fromFile = fromChapters(cur.info && cur.info.chapters, d);
+  // Converting already keeps the processor busy, and phones read the pictures themselves: look at fewer moments then.
+  const n = fromFile ? 0 : cur.streamed && cur.info.mode === 'transcode' ? 14 : item.file ? 16 : d < 240 ? 20 : 36;
+  await sleep(1200);                                 // let the video start first
+  if (!live()) return;
+  const take = async (t) => { const b = await shotBlob(item, t, 240); return b; };
+  if (fromFile) {
+    const list = fromFile.length > 40 ? fromFile.slice(0, 40) : fromFile;
+    drawScenes(list, []);
+    for (let i = 0; i < list.length && live(); i++) paintScene(i, await take(Math.min(list[i].end - 0.2, list[i].start + (list[i].end - list[i].start) * 0.3)), live);
+    return;
+  }
+  const times = sampleTimes(d, n), blobs = [], sigs = [];
+  const first = toScenes(Array.from({ length: 8 }, (_, i) => (i / 8) * d), d);
+  // Every fourth picture first, so the strip fills quickly; the rest refine it.
+  const order = [...times.keys()].sort((a, b) => (a % 4 ? 1 : 0) - (b % 4 ? 1 : 0) || a - b);
+  let shown = false;
+  for (const i of order) {
+    if (!live()) return;
+    const b = await take(times[i]);
+    if (!live()) return;
+    if (!b) { if (i === order[0]) return; continue; }
+    blobs[i] = b;
+    try { sigs[i] = await pictureSig(b); } catch { /* skipped */ }
+    if (!shown) { drawScenes(first, []); shown = true; }
+    // Each part shows the nearest picture so far, so none stays blank while the rest are read.
+    first.forEach((s, k) => {
+      const mid = (s.start + s.end) / 2, off = Math.abs(times[i] - mid);
+      if (s.off === undefined || off < s.off) { s.off = off; paintScene(k, b, live); }
+    });
+    if (video.paused) await sleep(30);
+  }
+  const ok = times.map((t, i) => i).filter((i) => blobs[i] && sigs[i]);
+  if (ok.length < 6) return;
+  const list = findScenes(ok.map((i) => sigs[i]), ok.map((i) => times[i]), d);
+  drawScenes(list, list.map((s) => { const mid = s.start + (s.end - s.start) * 0.4; return blobs[ok.reduce((a, i) => (Math.abs(times[i] - mid) < Math.abs(times[a] - mid) ? i : a), ok[0])]; }));
+}
+function drawScenes(list, blobs) {
+  for (const u of strip.urls) URL.revokeObjectURL(u);
+  Object.assign(strip, { list, urls: [], on: -1 });
+  $('scenes').replaceChildren(...list.map((s) => {
+    const el = document.createElement('div');
+    el.className = 'sc';
+    el.style.flexGrow = String(s.end - s.start);
+    if (s.name) el.append(Object.assign(document.createElement('span'), { textContent: s.name }));
+    return el;
+  }));
+  document.querySelector('.seek').classList.remove('plain');
+  blobs.forEach((b, i) => paintScene(i, b, () => true));
+  markScene();
+}
+function paintScene(i, blob, live) {
+  const el = $('scenes').children[i];
+  if (!blob || !el || !live()) return;
+  const u = URL.createObjectURL(blob);
+  strip.urls.push(u);
+  paintShot(el, u, F);
+}
+function markScene() {
+  if (!strip.list.length) return;
+  const i = sceneAt(strip.list, curTime());
+  if (i === strip.on) return;
+  $('scenes').children[strip.on]?.classList.remove('on');
+  $('scenes').children[i]?.classList.add('on');
+  strip.on = i;
+  $('sceneName').textContent = strip.list[i].name || `Scene ${i + 1} of ${strip.list.length}`;
+}
+function goScene(dir) {
+  if (!strip.list.length) return toast('No scenes for this video yet');
+  const t = stepScene(strip.list, curTime(), dir);
+  if (t !== null) seekTo(t + 0.05);
+}
+$('scenesChk').checked = S.scenes;
+$('scenesChk').onchange = (e) => { S.scenes = e.target.checked; persist(); clearScenes(); if (S.scenes) startScenes(cur.token); };
+$('deckSel').value = S.deck;
+$('deckSel').onchange = (e) => { S.deck = e.target.value; persist(); };
+
+// ---- Find a line that was said (reads the video's subtitles, without having to show them)
+const find = { hits: [], at: -1, cues: null };
+async function findCues() {
+  if (tracks.cues.length) return tracks.cues;
+  const t = tracks.list.find((x) => x.text !== false && x.lang === S.subLang) || tracks.list.find((x) => x.text !== false);
+  if (!t) return [];
+  if (!t.cues) { $('findNote').textContent = 'Reading the subtitles…'; t.cues = parseSubs(await fetchSubs(cur.item, t.which)); }
+  return t.cues;
+}
+let findTimer = 0;
+window.addEventListener('keydown', (e) => {
+  if (!(e.ctrlKey || e.metaKey) || e.altKey || e.key.toLowerCase() !== 'f' || !document.body.classList.contains('loaded') || $('findBox').hidden || isLive()) return;
+  e.preventDefault(); wake();
+  $('findIn').focus({ preventScroll: true }); $('findIn').select();
+});
+$('findIn').addEventListener('input', () => { clearTimeout(findTimer); findTimer = setTimeout(runFind, 180); });
+async function runFind() {
+  const text = $('findIn').value.trim(), token = cur.token;
+  find.hits = []; find.at = -1;
+  if (text.length > 1) {
+    try { const cues = await findCues(); if (token !== cur.token || text !== $('findIn').value.trim()) return; find.hits = findLines(cues, text); } catch (e) { $('findNote').textContent = e.message; return; }
+  }
+  const d = totalTime();
+  $('marks').replaceChildren(...find.hits.map((c) => { const i = document.createElement('i'); i.style.left = ((c.start + tracks.delay) / d) * 100 + '%'; return i; }));
+  $('findNote').textContent = text.length < 2 ? '' : find.hits.length ? `Said ${find.hits.length === 1 ? 'once' : find.hits.length + ' times'}. Press Enter to go there` : 'Nobody says that';
+}
+$('findIn').addEventListener('keydown', async (e) => {
+  e.stopPropagation(); wake();
+  if (e.key === 'Escape') { $('findIn').value = ''; runFind(); $('findIn').blur(); }
+  if (e.key !== 'Enter') return;
+  if (!find.hits.length) { clearTimeout(findTimer); await runFind(); }
+  if (!find.hits.length) return;
+  find.at = (find.at + (e.shiftKey ? find.hits.length - 1 : 1)) % find.hits.length;
+  const c = find.hits[find.at];
+  seekTo(Math.max(0, c.start + tracks.delay - 0.3));
+  $('findNote').textContent = `${find.at + 1} of ${find.hits.length}: “${c.text.replace(/\s+/g, ' ').slice(0, 90)}”`;
+});
 
 // ------------------------------------------------------------------------------------------------
 // Subtitles and audio tracks
@@ -1751,7 +1961,8 @@ function setupTracks(keep) {
     if (pick) selectSubs(pick);
   }
 }
-function syncTracks() { $('subBtn').classList.toggle('on', !!tracks.sel); if (!$('subPop').hidden) buildTracksPop(); }
+function syncTracks() {
+  $('findBox').hidden = !tracks.list.some((t) => t.text !== false); $('subBtn').classList.toggle('on', !!tracks.sel); if (!$('subPop').hidden) buildTracksPop(); }
 
 async function selectSubs(t, byUser = false) {
   const job = ++tracks.job;
@@ -1980,7 +2191,7 @@ $('recentsSel').onchange = async (e) => {
 
 function clearHistory() {
   for (const k of Object.keys(localStorage)) {
-    if (k.startsWith('lumen.fmt.') || ['lumen.recent', 'lumen.positions', 'lumen.queue', 'lumen.streamLinks', 'lumen.libPath'].includes(k)) localStorage.removeItem(k);
+    if (k.startsWith('lumen.fmt.') || ['lumen.recent', 'lumen.positions', 'lumen.durations', 'lumen.queue', 'lumen.streamLinks', 'lumen.libPath'].includes(k)) localStorage.removeItem(k);
   }
   libPath = '/';
   for (let i = queue.items.length - 1; i >= 0; i--) if (i !== queue.index || !document.body.classList.contains('loaded')) queue.remove(i);
@@ -2531,7 +2742,7 @@ async function detectServer() {
     const info = r.ok ? await r.json() : null;
     if (!info || !info.server) { if (API) throw new Error('not a Lumen server'); return; }
     server = info;
-    $('openBtn').lastChild.textContent = 'Browse library';
+    $('openBtn').lastElementChild.textContent = 'Library';
     $('modelFolder').hidden = true;
     const insecure = !android && location.protocol === 'http:' && info.https;
     $('libHint').textContent = insecure
@@ -2544,6 +2755,7 @@ async function detectServer() {
     }
     refreshModelList();
     renderHome();
+    fillHome();
   } catch (e) {
     if (!API) return;   // plain static hosting, nothing to do
     let why = `Can't reach your server <b>${esc(hostName)}</b>. Check that it's on, that this phone is on the same Wi-Fi, and that the address and port are right (usually 8095).`;
@@ -2663,6 +2875,7 @@ window.__lumenBack = () => {
 };
 
 renderHome();
+fillHome();
 syncUI();
 if (S.upscale === 'ai') { S.upscale = 'gpu'; syncUI(); }   // AI is re-enabled explicitly each session (model load can be slow)
 
@@ -2718,7 +2931,7 @@ function cmdCatalog(q) {
   for (const u of UPS) add('Quality', 'Upscaling: ' + u.label, sel(S.upscale === u.v) || u.sub, '', () => setUpscale(u.v));
   for (const b of BOOST_UI) add('Quality', 'Quality boost: ' + b.label, sel(S.boost === b.v) || b.sub || '', '', () => setBoost(b.v));
   add('Open', 'Open videos', server ? 'from the server library' : '', 'O', () => openDialog(false), { top: !playing });
-  add('Open', 'IPTV channels', '', 'G', () => iptv.open(), { top: true });
+  add('Open', 'Live TV (IPTV channels)', '', 'G', () => iptv.open(), { top: true });
   add('Open', 'Open a stream link or channel list', 'saved links too', '', openStreamDialog, { top: !playing });
   if (server) add('Open', 'Browse the server library', '', '', () => openLibrary(), { top: !playing });
   add('Open', 'Playlists', '', '', () => { toggleQueue(true); showQueueTab('lists'); }, { top: !playing });

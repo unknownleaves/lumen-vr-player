@@ -157,7 +157,7 @@ function createWindow() {
     height: 780,
     minWidth: 720,
     minHeight: 420,
-    backgroundColor: '#07080b',
+    backgroundColor: '#0B0C0F',
     title: 'Lumen VR Player',
     icon: WINDOW_ICON,
     autoHideMenuBar: true,
@@ -169,6 +169,10 @@ function createWindow() {
       backgroundThrottling: false,
     },
   });
+  // Where you stopped is written to disk every few seconds, so a crash or a shutdown doesn't lose it.
+  const keep = setInterval(() => { if (!mainWindow.isDestroyed()) mainWindow.webContents.session.flushStorageData(); }, 8000);
+  mainWindow.on('close', () => { mainWindow.webContents.session.flushStorageData(); });
+  mainWindow.on('closed', () => clearInterval(keep));
   const PAGE = 'app://bundle/src/index.html';
   const wc = mainWindow.webContents;
   let reloads = 0;

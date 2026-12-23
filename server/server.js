@@ -155,6 +155,7 @@ async function handle(req, res) {
       return json(res, 200, { server: true, version: VERSION, https: HTTPS_PORT || null, http: HTTP_PORT || null, ffmpeg: !!(await media.locateFfmpeg()) });
     }
     if (p === '/api/library') {
+      if (url.searchParams.get('recent')) return json(res, 200, { path: '/', folders: [], videos: (await search('', 3000)).sort((a, b) => b.mtime - a.mtime).slice(0, 24) });
       const r = url.searchParams.get('q') ? { path: '/', folders: [], videos: await search(url.searchParams.get('q')) } : await listFolder(url.searchParams.get('path') || '/');
       return r ? json(res, 200, r) : json(res, 404, { error: 'Folder not found' });
     }

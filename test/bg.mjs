@@ -4,7 +4,7 @@ import fs from 'node:fs'; import path from 'node:path'; import os from 'node:os'
 const req = createRequire(import.meta.url), sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 let ff = 'ffmpeg'; try { ff = req('ffmpeg-static'); } catch {}
 const vid = path.join(os.tmpdir(), 'bg test.mp4');
-spawnSync(ff, ['-v', 'error', '-y', '-f', 'lavfi', '-i', 'testsrc2=s=1280x720:r=30:d=400', '-f', 'lavfi', '-i', 'sine=300:d=400', '-c:v', 'libx264', '-preset', 'ultrafast', '-pix_fmt', 'yuv420p', '-g', '60', '-c:a', 'aac', vid], { stdio: 'inherit' });
+spawnSync(ff, ['-v', 'error', '-y', '-f', 'lavfi', '-i', 'testsrc2=s=426x240:r=30:d=400', '-f', 'lavfi', '-i', 'sine=300:d=400', '-c:v', 'libx264', '-preset', 'ultrafast', '-pix_fmt', 'yuv420p', '-g', '60', '-c:a', 'aac', vid], { stdio: 'inherit' });
 console.log('cores', os.cpus().length, 'video', fs.statSync(vid).size);
 const exe = req('electron');
 const ps = (s) => execFileSync('powershell', ['-NoProfile', '-Command', s], { encoding: 'utf8' }).trim();
@@ -23,15 +23,24 @@ async function start(settings, extra = []) {
   await ev(`localStorage.setItem('lumen.settings', JSON.stringify(Object.assign(JSON.parse(localStorage['lumen.settings']||'{}'), ${JSON.stringify(settings)}))); setTimeout(()=>location.reload(),50); 1`);
   await sleep(4000); ev = await connect(); run([vid]); await sleep(3500); return ev;
 }
-const prio = () => ps(`Get-Process electron,ffmpeg* -ErrorAction SilentlyContinue | Group-Object Name,PriorityClass | ForEach-Object { "$($_.Name)=$($_.Count)" }`).replace(/\r?\n/g, '; ');
-async function phases(ev, tag) {
-  const show = async (n) => console.log(tag.padEnd(16), n.padEnd(22), JSON.stringify(await ev(MEASURE(8000))), '| front:', front(), '|', prio());
-  await show('active');
-  ps('Start-Process notepad'); await sleep(2500);
-  ps(`${WIN}$h=[W]::GetForegroundWindow();[void][W]::MoveWindow($h,0,0,300,200,$true)`); await sleep(1500); await show('beside notepad');
-  ps(`${WIN}$h=[W]::GetForegroundWindow();[void][W]::ShowWindow($h,3)`); await sleep(2500); await show('covered');
-  spawnSync('taskkill', ['/F', '/IM', 'notepad.exe'], { stdio: 'ignore' }); await sleep(2000); await show('back');
+
+const procs = () => JSON.parse(ps(`$p=@{};Get-Process electron,ffmpeg* -ErrorAction SilentlyContinue|%{$p[[int]$_.Id]=[string]$_.PriorityClass};@(Get-CimInstance Win32_Process -Filter "Name='electron.exe' or Name like 'ffmpeg%'"|%{$t='main';if($_.CommandLine -match '--type=([\w-]+)'){$t=$matches[1]};if($_.CommandLine -match 'utility-sub-type=([\w.]+)'){$t=$matches[1]};@{id=$_.ProcessId;t=$t;p=$p[[int]$_.ProcessId]}})|ConvertTo-Json -Compress`));
+const names = () => procs().map((x) => x.t.split('.').pop() + ':' + x.p).join(' ');
+const light = { scenes: false, upscale: 'off', boost: 'off', deck: 'over' };
+let busy = [];
+const load = (n) => { for (let i = 0; i < n; i++) busy.push(spawn(process.execPath, ['-e', 'for(;;){}'], { stdio: 'ignore' })); };
+const calm = () => { busy.forEach((b) => b.kill()); busy = []; };
+const show = async (ev, tag, n) => console.log('R|', tag.padEnd(14), n.padEnd(26), JSON.stringify(await ev(MEASURE(8000))), '|', names());
+async function cover(max) { ps('Start-Process notepad'); await sleep(2500); ps(`${WIN}$h=[W]::GetForegroundWindow();${max ? '[void][W]::ShowWindow($h,3)' : '[void][W]::MoveWindow($h,0,0,300,200,$true)'}`); await sleep(2000); }
+const uncover = async () => { spawnSync('taskkill', ['/F', '/IM', 'notepad.exe'], { stdio: 'ignore' }); await sleep(2000); };
+for (const [tag, extra] of [['as shipped', []], ['no-occlusion', ['--disable-backgrounding-occluded-windows']], ['no-rend-bg', ['--disable-renderer-backgrounding', '--disable-backgrounding-occluded-windows']]]) {
+  const ev = await start(light, extra);
+  await show(ev, tag, 'active');
+  await cover(false); await show(ev, tag, 'beside'); await uncover();
+  await cover(true); await show(ev, tag, 'covered'); 
+  load(4); await sleep(500); await show(ev, tag, 'covered + busy program');
+  if (tag === 'as shipped') { for (const x of procs()) if (/renderer|gpu|Audio|main|Network/.test(x.t)) try { os.setPriority(x.id, os.constants.priority.PRIORITY_ABOVE_NORMAL); } catch (e) { console.log(e.message); } await sleep(500); await show(ev, tag, 'same, raised priority'); }
+  calm(); await uncover(); load(4); await sleep(500); await show(ev, tag, 'active + busy program'); calm();
 }
-for (const [tag, set, extra] of [['scenes off', { scenes: false }, []], ['no occlusion', { scenes: false }, ['--disable-backgrounding-occluded-windows', '--disable-features=CalculateNativeWinOcclusion']]]) await phases(await start(set, extra), tag);
-for (const scenes of [false, true]) { const ev = await start({ scenes }); for (let i = 0; i < 3; i++) console.log(('scenes ' + scenes).padEnd(16), ('after opening ' + i).padEnd(22), JSON.stringify(await ev(MEASURE(5000))), prio(), 'strip', await ev("document.querySelectorAll('.sc').length")); }
+for (const scenes of [false, true]) { const ev = await start({ ...light, scenes }); for (let i = 0; i < 2; i++) await show(ev, 'scenes ' + scenes, 'just opened ' + i); }
 kill(); process.exit(0);

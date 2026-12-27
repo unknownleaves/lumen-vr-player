@@ -7,6 +7,8 @@ import { Queue } from './queue.js';
 import { parseSubs, cueAt, languageName } from './subs.js';
 import { parsePlaylist, isHlsPlaylist, groupsOf, looksLikeM3U, looksLikeList, isDashUrl, isStreamUrl, directListUrl, isVideoSitePage } from './m3u.js';
 import { createIptv, initials } from './iptv.js';
+import { createFollow } from './follow.js';
+import { SIDE } from './track.js';
 import { createHome, prettyName } from './home.js';
 import { sampleTimes, findScenes, toScenes, fromChapters, sceneAt, stepScene, findLines } from './scenes.js';
 import { perspective, multiply, invert, rotX, rotY } from './math.js';
@@ -544,7 +546,7 @@ function autoScale(inXR) {
 
 function processFrame(inXR) {
   if (newFrame || (!('requestVideoFrameCallback' in video) && !video.paused)) {
-    if (renderer.uploadVideo(video)) { dirty = true; stats.frames++; }
+    if (renderer.uploadVideo(video)) { dirty = true; stats.frames++; if (!inXR) follow.frame(); }
     newFrame = false;
   }
   const plain = S.upscale === 'off' || (health.relief && !inXR);
@@ -615,10 +617,12 @@ function zoomAt(factor, px = canvas.clientWidth / 2, py = canvas.clientHeight / 
   const nw = bw * zoom, nh = bh * zoom;
   setRectPos(mx - pu * nw, my - pv * nh, nw, nh);
   if (zoom < 1.01) resetZoom(false);
+  else follow.zoomed(zoom);
   showZoom();
 }
 
 function panBy(dxCss, dyCss) {
+  if (follow.active()) return follow.drag(dxCss, dyCss);
   if (zoom <= 1) return;
   const dpr = canvas.width / canvas.clientWidth;
   const [x, y, w, h] = flatRect();
@@ -626,6 +630,7 @@ function panBy(dxCss, dyCss) {
 }
 
 function resetZoom(announce = true) {
+  follow.endPick(); follow.stop();
   zoom = 1; zu = 0.5; zv = 0.5;
   showZoom();
   if (announce) toast('Zoom reset');
@@ -638,6 +643,26 @@ function showZoom() {
   chip.textContent = `${Math.round(zoom * 100)}%  ✕`;
   document.body.classList.toggle('zoomed', on);
 }
+
+// Follow something in the picture (follow.js, track.js).
+const follow = createFollow({
+  canvas, video, toast,
+  size: () => ({ w: F.stereo === 'sbs' ? video.videoWidth / 2 : video.videoWidth, h: F.stereo === 'tb' ? video.videoHeight / 2 : video.videoHeight }),
+  grab: (rects) => {
+    const W = renderer.videoW, H = renderer.videoH, second = F.swap ? 0.5 : 0;
+    return renderer.grab(rects, SIDE, F.stereo === 'sbs' ? [W * second, 0, W / 2, H] : F.stereo === 'tb' ? [0, H * second, W, H / 2] : [0, 0, W, H]);
+  },
+  flatRect, low: deckGL, zoom: () => zoom, time: curTime,
+  setView: (z, u, v) => { const other = z !== zoom; zoom = z; zu = u; zv = v; if (other) showZoom(); },
+  allowed: () => F.projection === 'flat' && !xr.active,
+  changed: () => {
+    const on = follow.active();
+    $('followBtn').classList.toggle('on', on || follow.picking());
+    $('followBtn').title = on ? 'Stop following (Z)' : 'Follow something in the picture (Z)';
+    $('followChip').hidden = !on;
+    document.body.classList.toggle('following', on);
+  },
+});
 
 function viewParams(inXR) {
   const a = eyeAspect(video.videoWidth, video.videoHeight, F.stereo);
@@ -745,6 +770,7 @@ function loop(now) {
   easeDeck(now);
   resize();
   const fresh = processFrame(false);
+  follow.tick(now);
   drawDesktop(fresh);
   updateTimeline();
   drawSubs();
@@ -1386,6 +1412,7 @@ canvas.addEventListener('pointerup', endTouch, true);
 canvas.addEventListener('pointercancel', endTouch, true);
 
 canvas.addEventListener('pointerdown', (e) => {
+  if (e.button) return;                // right-click is for following (follow.js)
   canvas.setPointerCapture(e.pointerId);
   const nearSplit = compare && S.upscale !== 'off' && Math.abs(e.clientX - splitPos * canvas.clientWidth) < 14;
   drag = { x: e.clientX, y: e.clientY, moved: false, split: nearSplit };
@@ -1459,6 +1486,7 @@ window.addEventListener('keydown', (e) => {
   const onHome = !document.body.classList.contains('loaded');
   if (onHome && $('panel').hidden && $('queue').hidden && $('library').hidden && $('streamDlg').hidden && $('recent').hidden && home.key(e)) { e.preventDefault(); return; }
   if (onHome && !['o', 'O', '?', ' ', 'Escape', 'k', 'K', 's', 'S', 'g', 'G'].includes(k)) return;
+  if (follow.picking() && (k === 'Enter' || k === 'Escape')) { e.preventDefault(); if (k === 'Enter') follow.middle(); else follow.endPick(); return; }
   switch (k) {
     case ' ': case 'k': case 'K': togglePlay(); break;
     case 'ArrowLeft': if (e.shiftKey && zoom > 1) panBy(60, 0); else seekBy(-5); break;
@@ -1473,6 +1501,7 @@ window.addEventListener('keydown', (e) => {
     case '+': case '=': if (F.projection === 'flat') zoomAt(1.25); else { S.fov = Math.max(30, S.fov - 5); syncUI(); } break;
     case '-': case '_': if (F.projection === 'flat') zoomAt(0.8); else { S.fov = Math.min(120, S.fov + 5); syncUI(); } break;
     case '0': resetZoom(); break;
+    case 'z': case 'Z': follow.toggle(); break;
     case 'PageDown': goScene(1); break;
     case 'PageUp': goScene(-1); break;
     case 'n': case 'N': playNext(false); break;
@@ -2904,6 +2933,7 @@ window.__lumenBack = () => {
     }
   }
   if (document.fullscreenElement) { document.exitFullscreen(); return true; }
+  if (follow.endPick()) return true;
   if (zoom > 1) { resetZoom(false); return true; }
   if (document.body.classList.contains('loaded')) { goHome(); return true; }
   return false;
@@ -2949,6 +2979,7 @@ function cmdCatalog(q) {
     for (const t of tracks.list) if (t.text !== false) add('Track', 'Subtitles: ' + t.label, sel(tracks.sel === t), '', () => selectSubs(t, true));
     add('Track', 'Subtitles: open a file', '.srt .vtt .ass', '', pickSubFile);
     if (audioTracks().length > 1) for (const t of audioTracks()) add('Track', 'Audio: ' + audioLabel(t), sel(t.index === cur.info.audio), '', () => setAudio(t.index));
+    if (F.projection === 'flat') add('This video', follow.active() ? 'Stop following' : 'Follow something in the picture', 'zoom stays on it', 'Z', () => (follow.active() ? follow.stop() : follow.pick()), { top: true });
     add('This video', 'Recenter view', '', 'R', recenter);
     add('This video', 'Fullscreen', '', 'F', toggleFullscreen);
     add('This video', 'Back to start', '', 'Backspace', goHome, { top: true });
@@ -3045,7 +3076,7 @@ setInterval(() => {
   $('compassText').textContent = `VIEW ${deg(-yaw)}° ${deg(pitch)}°`;
 }, 150);
 
-window.__lumen = { renderer, ai, F, S, queue, cur, zoomAt, panBy, resetZoom, zoomState: () => ({ zoom, zu, zv, rect: flatRect() }), setFormat, setUpscale, openPayload, addAndPlay, seekTo, loadModel, state: () => ({ yaw, pitch, aiValid, lastScale, time: curTime(), total: totalTime() }) };
+window.__lumen = { follow, renderer, ai, F, S, queue, cur, zoomAt, panBy, resetZoom, zoomState: () => ({ zoom, zu, zv, rect: flatRect() }), setFormat, setUpscale, openPayload, addAndPlay, seekTo, loadModel, state: () => ({ yaw, pitch, aiValid, lastScale, time: curTime(), total: totalTime() }) };
 
 // Desktop: tell the app this start worked, and say so when it had to start without the graphics driver.
 if (host && host.pageReady) {

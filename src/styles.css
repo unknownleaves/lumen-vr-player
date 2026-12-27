@@ -187,7 +187,7 @@ input[type=range]::-webkit-slider-thumb { -webkit-appearance: none; width: 16px;
 #tvBtn { display: none; } body.live #tvBtn { display: grid; }
 body.live .seek, body.live .find, body.live #findNote, body.live #sceneName, body.live #backBtn, body.live #fwdBtn { display: none; }
 #subBtn { opacity: .65; } #subBtn.has, #subBtn:hover { opacity: 1; } #subBtn.on { opacity: 1; background: #fff; color: var(--accent-ink); }
-#cmpBtn.on, #shuffleBtn.on, #repeatBtn.on { background: #fff; color: var(--accent-ink); }
+#cmpBtn.on, #shuffleBtn.on, #repeatBtn.on, #followBtn.on { background: #fff; color: var(--accent-ink); }
 
 #stats { position: fixed; top: calc(80px + env(safe-area-inset-top)); left: 24px; right: 24px; z-index: 19; display: flex; align-items: center; gap: 26px; height: 46px; padding: 0 20px; border-radius: 10px; background: var(--bg); font-size: 13px; color: var(--faint); white-space: nowrap; overflow: hidden; pointer-events: none; }
 #stats b { color: var(--ink); font-weight: 600; font-variant-numeric: tabular-nums; } #stats .end { margin-left: auto; }
@@ -506,6 +506,20 @@ body:not(.loaded):has(#iptv:not([hidden])) :is(#empty) { visibility: hidden; }
 @media (max-width: 1080px) { #shuffleBtn, #repeatBtn { display: none; } .cmd-ph, .cmd-btn kbd, .chip { display: none; } #nav { left: 180px; gap: 0; } #nav button { padding: 0 10px; font-size: 15px; } #nav button::after { left: 10px; right: 10px; } }
 @media (max-width: 900px) { #speedBtn, #backBtn, #fwdBtn, .statusline { display: none; } .hero { width: 82vw; } button.pill svg { display: none; } #panel, #queue { bottom: 12px; } }
 @media (max-height: 640px) and (min-width: 641px) { .seek:not(.plain) { height: 48px; } .sc span { display: none; } #heroMeta { display: none; } .hero-btns .primary, .hero-btns .ghost { min-height: 48px; } }
+
+/* follow something in the picture */
+body.vr #followBtn { display: none; }
+body.picking #stage { cursor: crosshair; }
+#mark { position: fixed; left: 0; top: 0; z-index: 3; pointer-events: none; filter: drop-shadow(0 0 2px rgba(0,0,0,.75)); }
+#mark i { position: absolute; width: min(18px, 30%); height: min(18px, 30%); border: 0 solid #fff; }
+#mark i:nth-child(1) { left: 0; top: 0; border-width: 2px 0 0 2px; border-top-left-radius: 5px; } #mark i:nth-child(2) { right: 0; top: 0; border-width: 2px 2px 0 0; border-top-right-radius: 5px; }
+#mark i:nth-child(3) { right: 0; bottom: 0; border-width: 0 2px 2px 0; border-bottom-right-radius: 5px; } #mark i:nth-child(4) { left: 0; bottom: 0; border-width: 0 0 2px 2px; border-bottom-left-radius: 5px; }
+#pickBar { position: fixed; left: 50%; top: calc(88px + env(safe-area-inset-top)); transform: translateX(-50%); z-index: 30; display: flex; align-items: center; gap: 14px; max-width: calc(100vw - 24px); padding: 8px 8px 8px 18px; border-radius: 10px; background: #fff; color: var(--accent-ink); font-size: 15px; font-weight: 600; }
+#pickBar[hidden], #mark[hidden] { display: none; }
+#pickBar b { font: inherit; } #pickBar .touch { display: none; } @media (pointer: coarse) { #pickBar .touch { display: inline; } #pickBar .mouse { display: none; } }
+@media (max-width: 640px) { #pickBar { left: 12px; right: 12px; transform: none; justify-content: space-between; line-height: 1.3; } }
+#pickBar button { height: 40px; padding: 0 14px; border: 0; border-radius: 8px; background: rgba(11,12,15,.1); color: inherit; font: inherit; cursor: pointer; } #pickBar button:hover { background: rgba(11,12,15,.18); }
+@media (min-width: 900px) { body.picking #pickBar { top: calc(20px + env(safe-area-inset-top)); } body.picking .title-wrap { max-width: 24vw; } }
 
 /* ---------- phones ---------- */
 @media (max-width: 640px) {

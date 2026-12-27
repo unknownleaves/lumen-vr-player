@@ -164,7 +164,7 @@ sudo apt install ./dist/lumen-vr-player_1.0.0_amd64.deb
 | `V` | Enter / exit VR headset |
 | Mouse wheel · drag | **2D:** zoom in/out toward the pointer · drag to move around the zoomed picture. **360°/180°:** zoom · look around |
 | `+` `−` · `0` | Zoom in / out · reset zoom (or click the zoom badge) |
-| `Z` · right-click | **Follow something:** pick a person or object (click it or draw a box around it) and the zoomed view stays on it. `Z` again stops |
+| `Z` · right-click | **Follow something:** pick a person or object (click it or draw a box around it) and the zoomed view stays on it. It lets go when a new scene starts; `Z` again stops |
 | `Shift` + arrows | Move around while zoomed |
 | `R` | Recenter |
 | `[` `]` | Playback speed. It stays the same for the following videos and after restarting; also in **Settings → Playback**, where you can choose how sound behaves when slowed down (normal voice pitch, or smooth slow-motion sound) |

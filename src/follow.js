@@ -1,18 +1,19 @@
 // Follow: pick something in a flat video and the zoomed view stays on it (track.js finds it in every picture).
 // This file is the picking, the camera and the on-screen marks.
 import { Tracker } from './track.js';
+import { SceneWatch, alike, shrink } from './cut.js';
 
-const LOST_WIDE = 1500, LOST_END = 45000;        // ms without it: show the whole picture again; stop looking
+const LOST_WIDE = 1500, LOST_END = 20000;        // ms without it: show the whole picture again; stop looking
 
 /**
- * app: { canvas, video, grab, size(), flatRect(), zoom(), setView(zoom, u, v), time(), toast, allowed(), changed() }
+ * app: { canvas, video, grab, size(), flatRect(), zoom(), setView(zoom, u, v), reset(), time(), toast, allowed(), changed() }
  * Positions in the video are fractions u, v of the picture, v from the bottom (as the zoom uses them).
  */
 export function createFollow(app) {
   const $ = (id) => document.getElementById(id);
   const { canvas, video } = app;
   const calm = matchMedia('(prefers-reduced-motion: reduce)');
-  let t = null, picking = false, resume = false, draw = null, pointer = null, pickedAt = 0;
+  let t = null, scenes = null, before = null, picking = false, resume = false, draw = null, pointer = null, pickedAt = 0;
   let at = 0, size = null, eye = null, hold = { x: 0, y: 0 }, glide = { u: 0, v: 0 }, want = 0, lostAt = 0, wide = false, told = false, skipped = false, shown = 0, last = 0;
 
   const dpr = () => canvas.width / (canvas.clientWidth || 1);
@@ -119,7 +120,7 @@ export function createFollow(app) {
     size = app.size();
     try { t = new Tracker(b, size, app.grab); } catch (e) { console.error(e); t = null; return app.toast('Could not follow that'); }
     const m = middle(), z = app.zoom();
-    at = app.time(); eye = { x: t.x / size.w, y: t.y / size.h, vx: 0, vy: 0 };
+    at = app.time(); scenes = new SceneWatch(); before = whole(); scenes.next(before, at); eye = { x: t.x / size.w, y: t.y / size.h, vx: 0, vy: 0 };
     hold = { x: 0, y: 0 }; lostAt = 0; wide = false; told = false; skipped = false; shown = performance.now();
     glide = { u: m.u - eye.x, v: m.v - (1 - eye.y) };
     // Not zoomed in yet: come close enough to see it well.
@@ -133,6 +134,9 @@ export function createFollow(app) {
     app.changed();
     return true;
   }
+
+  /** A tiny copy of the whole picture, to notice a new scene. */
+  const whole = () => shrink(app.grab([{ x: size.w / 2, y: size.h / 2, s: size.w, h: size.h }]));
 
   /** Found again: glide over to it. */
   function found(x, y) {
@@ -152,10 +156,14 @@ export function createFollow(app) {
     if (s.w !== size.w || s.h !== size.h) { t.resize(s); size = s; }     // a converted stream can restart smaller
     const jumped = gap < -0.02 || gap > 0.8 * Math.max(1, video.playbackRate);
     at = now;
+    // Another scene: let go, show all of it, and don't go after something that only looks alike.
+    const pic = whole(), away = t.lost && performance.now() - lostAt > 800;
+    if (scenes.next(pic, now, jumped) || (away && alike(before, pic) < 0.35)) { app.reset(); app.toast('New scene. Stopped following.', 2500); return; }
     const was = t.lost;
     if (jumped) skipped = true;
     t.step(jumped);
     if (t.lost) { if (!was || !lostAt) lostAt = performance.now(); return; }
+    before = pic;                                                       // what it looked like when last seen
     const x = t.x / s.w, y = t.y / s.h;
     if (was || jumped) return found(x, y);
     skipped = false;

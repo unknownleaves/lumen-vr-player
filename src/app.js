@@ -654,6 +654,7 @@ const follow = createFollow({
   },
   flatRect, low: deckGL, zoom: () => zoom, time: curTime,
   setView: (z, u, v) => { const other = z !== zoom; zoom = z; zu = u; zv = v; if (other) showZoom(); },
+  reset: () => resetZoom(false),
   allowed: () => F.projection === 'flat' && !xr.active,
   changed: () => {
     const on = follow.active();

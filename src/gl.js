@@ -382,7 +382,7 @@ precision highp float;
 uniform sampler2D uSrc;
 uniform vec2 uSize;        // whole video, px
 uniform vec4 uEye;         // the part of it one eye sees: x, y, w, h in px
-uniform vec3 uCut;         // centre and side of the square, px of that part, y down
+uniform vec4 uCut;         // centre, width and height of the cut-out, px of that part, y down
 uniform vec2 uOut;         // side of the cut-out, first row
 uniform int uTaps;
 out vec4 o;
@@ -390,7 +390,7 @@ void main() {
   vec2 q = (gl_FragCoord.xy - vec2(0.0, uOut.y) - 0.5) / uOut.x;
   vec3 c = vec3(0.0);
   for (int j = 0; j < uTaps; j++) for (int i = 0; i < uTaps; i++) {
-    vec2 p = uCut.xy + (q + (vec2(i, j) + 0.5) / float(uTaps) / uOut.x - 0.5) * uCut.z;
+    vec2 p = uCut.xy + (q + (vec2(i, j) + 0.5) / float(uTaps) / uOut.x - 0.5) * uCut.zw;
     p = uEye.xy + clamp(p, vec2(0.5), uEye.zw - 0.5);
     c += textureLod(uSrc, p / uSize, 0.0).rgb;
   }
@@ -455,7 +455,7 @@ export class Renderer {
     gl.texSubImage2D(gl.TEXTURE_2D, 0, x, y, w, h, gl.RGBA, gl.UNSIGNED_BYTE, rgba);
   }
 
-  /** Cut squares { x, y, s } out of the current picture, each side × side px, RGBA, rows top first. eye = [x, y, w, h] in video px. */
+  /** Cut squares { x, y, s } (or { x, y, s: width, h: height }) out of the current picture, each made side × side px, RGBA, rows top first. eye = [x, y, w, h] in video px. */
   grab(rects, side, eye) {
     const gl = this.gl, n = rects.length;
     if (!this.cut) { this.cut = program(gl, GRAB_FS); this.tG = new Target(gl); }
@@ -474,9 +474,9 @@ export class Renderer {
       for (let i = 0; i < m; i++) {
         const r = rects[at + i];
         gl.viewport(0, i * side, side, side);
-        gl.uniform3f(u.uCut, r.x, r.y, r.s);
+        gl.uniform4f(u.uCut, r.x, r.y, r.s, r.h || r.s);
         gl.uniform2f(u.uOut, side, i * side);
-        gl.uniform1i(u.uTaps, Math.max(1, Math.min(8, Math.round(r.s / side))));
+        gl.uniform1i(u.uTaps, Math.max(1, Math.min(r.h ? 4 : 8, Math.round(r.s / side))));
         gl.drawArrays(gl.TRIANGLES, 0, 3);
       }
       gl.readPixels(0, 0, side, m * side, gl.RGBA, gl.UNSIGNED_BYTE, out, at * side * side * 4);

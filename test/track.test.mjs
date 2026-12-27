@@ -1,6 +1,7 @@
 // Follow: does the tracker stay on the picked thing? Pictures are drawn here, so the right answer is known exactly.
 import assert from 'node:assert';
 import { Tracker, SIDE, fft2 } from '../src/track.js';
+import { SceneWatch, shrink } from '../src/cut.js';
 
 let seed = 7;
 const rnd = () => { seed = (seed * 1664525 + 1013904223) >>> 0; return seed / 4294967296; };
@@ -116,5 +117,32 @@ const say = (name, l) => show && console.log(name, 'worst', worst(l.filter((f) =
   const l = follow((i) => (i < 40 ? { x: 220, y: 150, size: 54 } : { x: null, bg: other }), 160);
   say('cut', l);
   assert(l.slice(50).every((f) => f.lost), 'does not follow something else in another scene');
+}
+// ---------------------------------------------------------------------------------------------- new scenes (src/cut.js)
+{
+  const pic = (tex, shift, light = 1) => {
+    const px = new Uint8ClampedArray(64 * 64 * 4);
+    for (let y = 0; y < 64; y++) for (let x = 0; x < 64; x++) {
+      const k = ((y * 5.6 | 0) * W + Math.min(W - 1, (x * 9 + shift) | 0)) * 3, o = (y * 64 + x) * 4;
+      for (let c = 0; c < 3; c++) px[o + c] = tex[k + c] * light + (rnd() - 0.5) * 8;
+      px[o + 3] = 255;
+    }
+    return shrink(px);
+  };
+  const A = texture(W, H, 90, [120, 125, 115], 200), B = texture(W, H, 110, [90, 80, 130], 200);
+  const blend = (a, b, q) => a.map((v, i) => v * (1 - q) + b[i] * q);
+  const run = (n, f) => { const w = new SceneWatch(); for (let i = 0; i < n; i++) { const r = w.next(f(i), i / 25, false); if (r) return [i, r]; } return null; };
+  assert.deepEqual(run(90, (i) => (i < 40 ? pic(A, i) : pic(B, 0))), [40, 'cut'], 'a cut, on the very picture');
+  assert.equal(run(120, (i) => pic(A, i * 0.5)), null, 'a turning camera is not a new scene');
+  assert.equal(run(60, (i) => pic(A, 0, i === 30 ? 1.6 : 1)), null, 'nor is a flash');
+  for (const len of [12, 25, 50]) {
+    const r = run(150, (i) => blend(pic(A, i * 0.3), pic(B, 0), Math.max(0, Math.min(1, (i - 50) / len))));
+    assert(r && r[0] <= 50 + len + 30, `dissolve of ${len} pictures: ${r}`);
+  }
+  const f = run(150, (i) => (i < 70 ? pic(A, 0, Math.max(0, 1 - Math.max(0, i - 40) / 20)) : pic(B, 0, Math.min(1, (i - 70) / 20))));
+  assert(f && f[0] <= 72, `through black: ${f}`);
+  const w = new SceneWatch(); w.next(pic(A, 0), 1);
+  assert.equal(w.next(pic(A, 20), 30, true), '', 'a skip within the scene');
+  assert.equal(w.next(pic(B, 0), 60, true), 'skip', 'a skip to another scene');
 }
 console.log('track: all good');
